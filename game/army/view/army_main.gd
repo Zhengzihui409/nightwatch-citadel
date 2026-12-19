@@ -370,6 +370,7 @@ func refresh(sync_stage := true, snapshot := {}) -> void:
 			field.sync(self)
 		if battle != bound_battle:
 			bound_battle = battle
+			sound.restore(view.units)
 			stage.bind(battle)
 			if continuous_field() and field.ids:
 				stage.focus_world(field.center(field.ids,view.field.gate))
@@ -680,6 +681,7 @@ func _process(delta: float) -> void:
 			if event.type == "boss_enrage":
 				hud.enrage_left = Hud.ENRAGE_SECONDS
 			if event.type == "wave_end":
+				sound.consume(events)
 				view = battle.ui_state()
 				stage.set_overlay({})
 				if run.commit_battle_result():

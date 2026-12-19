@@ -233,6 +233,9 @@ func issue(u,o: Dictionary) -> bool:
 		receipt_left = RECEIPT_SECONDS if u.command_rules() else .8
 		if o.op=="rally_point":
 			receipt.field_slot = o.slot
+			u.sound.play("rally_horn")
+		else:
+			u.sound.play("command_focus" if o.op=="focus" else "command_move")
 	if u.phase==u.PREP:
 		u.checkpoint()
 	else:
@@ -617,6 +620,8 @@ func _release(u) -> void:
 		last_ground_ms = -1000
 		last_id = ""
 		replace(in_box(u))
+		if ids:
+			u.sound.play("command_select")
 	elif before=="aim":
 		_aim_point(u)
 		if aim.op=="rally_point" and order and issue(u,order):
@@ -639,6 +644,8 @@ func _release(u) -> void:
 				command_mode = true
 				last_ground_ms = -1000
 			_tap_ally(u,target)
+			if target.uid in ids:
+				u.sound.play("command_select")
 		elif before=="ground" and not order and u.command_rules():
 			u.city.close()
 		elif before=="waiting":
@@ -823,6 +830,7 @@ func act(u,key: String) -> void:
 				command_mode = true
 			if members:
 				replace(members)
+				u.sound.play("command_select")
 			else:
 				u.tell(NO_MEMBERS if u.continuous_field() else "已出城  0")
 		"manage":

@@ -2,6 +2,7 @@ extends "res://army/tests/check_command_ui.gd"
 ## Real command HUD and render tree. The isolated fixture feeds deterministic
 ## presentation events; the combat probe below also uses a real battle step.
 const FX = Main.Stage.Effects
+const East = Main.Stage.OpenField
 const CENTER := Vector2(645,616)
 var steady := 0
 var peak := 0
@@ -13,6 +14,8 @@ func run() -> void:
 	if out:
 		DirAccess.make_dir_recursive_absolute(out)
 	_contract()
+	_atlas()
+	_mix()
 	screen = 1920
 	root.size = Vector2i(1920,1080)
 	slot = "juice_%d"%OS.get_process_id()
@@ -29,11 +32,14 @@ func run() -> void:
 		u._process(.016)
 		steady = maxi(steady,await _sample())
 	check(caches.size()==4,"only existing UI caches")
+	await _weather()
+	await _order_sounds()
 	await _real_hit()
 	# A new battle creates its own top plate. Compare within that battle.
 	caches = u.find_children("*","SubViewport",true,false)
 	check(caches.size()==4,"same cache count on restart")
 	await _bursts()
+	await _bridge_battle()
 	await _departures()
 	await _bosses()
 	await _ending()
@@ -43,10 +49,173 @@ func run() -> void:
 		check(steady>0 and steady<=90 and peak>0 and peak<=105,"draw budget")
 	u.free()
 	cleanup(slot)
+	if renders:
+		screen = 1280
+		root.size = Vector2i(1280,720)
+		slot = "juice_small_%d"%OS.get_process_id()
+		await frame()
+		await mount()
+		await begin(C.WALL_RULES)
+		await click("start",true)
+		await advance(3)
+		await _weather()
+		u.free()
+		cleanup(slot)
 	await create_timer(1.4).timeout
 	print("JUICE checks=",checks," failures=",failures," rendered=",renders,
 		" steady_max=",steady," burst_max=",peak," caches=",caches.size())
 	quit(int(failures>0))
+
+
+func _atlas() -> void:
+	var image := East.EAST.get_image()
+	check(image.get_size()==Vector2i(896,400) and image.has_mipmaps(),"east atlas and mipmaps")
+	for box: Rect2 in [East.SPAN]+East.ROCKS:
+		var piece := image.get_region(Rect2i(box))
+		check(piece.get_pixelv(piece.get_size()/2).a>.9 and piece.get_pixel(0,0).a==0.,"opaque core and clear corner")
+		var fringe := false
+		for y in piece.get_height():
+			for x in piece.get_width():
+				var pixel := piece.get_pixel(x,y)
+				if pixel.a>0. and minf(pixel.r,minf(pixel.g,pixel.b))>.88:
+					fringe = true
+		check(not fringe,"no white matte "+str(box))
+
+
+func _mix() -> void:
+	var audio := Main.Sound.new()
+	root.add_child(audio)
+	for loop in audio.loops.values():
+		var clip: AudioStreamWAV = loop.stream
+		var end := 4*clip.loop_end
+		var data := clip.data
+		check(clip.stereo and clip.mix_rate==16000 and data.slice(end)==data.slice(0,32),"stereo loop guard")
+		var width := false
+		for i in range(0,end,400):
+			if data.decode_s16(i)!=data.decode_s16(i+2):
+				width = true
+				break
+		check(width,"independent left and right")
+	audio.restore([{"uid":1,"kind":"brute"}])
+	audio.consume([_event(1,2,18),{"type":"spawn","uid":3,"kind":"boss_monarch","is_boss":true},
+		{"type":"web_root"},{"type":"frost_apply"},{"type":"poison_apply"},{"type":"plate_block"},{"type":"altar_pulse"}])
+	var cues := ["heavy_hit","boss_howl","web_snap","frost_shatter","venom_hiss","shield_clang","altar_chime"]
+	check(audio._last.has_all(cues),"organ and impact events")
+	for key in cues+["command_select","command_move","command_focus","rally_horn"]:
+		var group: Array = audio._pools[key]
+		var clip: AudioStreamWAV = group[0].stream
+		check(group.size() in [2,3] and clip.format==AudioStreamWAV.FORMAT_16_BITS and clip.mix_rate==22000,key+" pool and PCM")
+		var peak_sample := 0
+		var data := clip.data
+		for i in range(0,data.size(),2):
+			peak_sample = maxi(peak_sample,absi(data.decode_s16(i)))
+		check(peak_sample>1200 and peak_sample<32767,key+" non-silent and unclipped")
+		for i in group.size()+1:
+			audio._last[key] = Time.get_ticks_usec()-81000
+			var next: int = audio._next[key]
+			audio.play(key)
+			var voice: AudioStreamPlayer = audio.voices[key]
+			check(voice==group[next] and voice.pitch_scale>=.93 and voice.pitch_scale<=1.07,key+" rotation and pitch")
+			audio.play(key)
+			check(audio._next[key]==(next+1)%group.size(),key+" coalesces simultaneous duplicates")
+	audio.consume([_event(1,2,12),_event(1,2,12),_event(1,2,12)])
+	audio.update_ambience(.15,{"phase":"BATTLE","intensity":1.})
+	check(audio.gains.drums>0.,"battle rhythm without boss")
+	var players := audio.get_children()
+	audio.toggle()
+	audio.play("heavy_hit")
+	check(audio._last.is_empty() and players.all(func(v):return not v.playing),"muted whole pool")
+	audio.toggle()
+	audio.play("command_move")
+	root.remove_child(audio)
+	check(audio._pools.is_empty() and players.all(func(v):return not v.stream and not v.playing),"release all streams")
+	audio.free()
+	check(players.all(func(v):return not is_instance_valid(v)),"free players")
+
+
+func _order_sounds() -> void:
+	u.stage.focus_gate()
+	await click("field/select_camp/0",true)
+	check(u.sound._last.has("command_select"),"touch selection cue")
+	await right(world(M.WATCH))
+	check(u.sound._last.has("command_move"),"mouse order cue")
+	u.stage.focus_world(M.CAMP)
+	await frame()
+	await tap(world(M.CAMP),true)
+	check(u.sound._last.has("command_focus"),"touch focus cue")
+	await click("field/manage/0",true)
+	await right(world(M.CAMP))
+	check(u.sound._last.has("rally_horn"),"mouse flag cue")
+
+
+func _weather() -> void:
+	u.zoom_to(1.,Vector2(640,360))
+	var field: East = u.stage._open
+	check(field.wall.visible and field._streams.size()==2 and field.solids.size()>=2,"continuous stream and rubble")
+	check(is_equal_approx(u.zoom_level(),1.),"east comparison zoom")
+	var views := {"bridge":M.BRIDGE.get_center(),"rocks":Vector2(1530,795),"shore":Vector2(150,1220),
+		"gate":M.GATE,"altar":M.ALTAR,"camp":M.CAMP}
+	for key in views:
+		u.stage.focus_world(views[key])
+		await _capture("%s-%d"%[key,screen],0.)
+		var stamp: float = u.stage._fx.clock
+		u.stage.tick_visual(.9,true)
+		await frame()
+		check(u.stage._fx.clock==stamp,"frozen "+key)
+		if not renders:
+			u.stage.tick_visual(.47,false)
+			check(u.stage._fx.clock>stamp,"moving "+key)
+			continue
+		await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		check(image.get_size()==Vector2i(screen,screen*9/16),"native weather capture")
+		if key=="bridge":
+			field._deck.hide()
+			await frame()
+			await RenderingServer.frame_post_draw
+			check(image.get_data()!=root.get_texture().get_image().get_data(),"bridge appears")
+			field._deck.show()
+			field._deck.queue_redraw()
+			field._detail.queue_redraw()
+			check(field._bank.retained.size()==1,"merged bank mesh")
+		u.stage.tick_visual(1.,true)
+		await frame()
+		await RenderingServer.frame_post_draw
+		check(image.get_data()==root.get_texture().get_image().get_data(),"paused pixel repeat "+key)
+		if key=="rocks":
+			var mesh: ArrayMesh = field.solids[1].rubble
+			check(mesh.surface_get_array_len(0)==24 and mesh.surface_get_array_index_len(0)==36,"six rubble quads in one draw")
+		u.stage.tick_visual(.47,false)
+		await frame()
+		await RenderingServer.frame_post_draw
+		# Sample the actual river, torch or altar in logical 1280 x 720 space.
+		# Keep the HUD, travelling units and the animated minimap out of the probe.
+		var regions := {"bridge":Rect2(546,198,185,85),"rocks":Rect2(480,230,360,230),
+			"shore":Rect2(602,570,510,89),"gate":Rect2(555,239,78,80),
+			"altar":Rect2(580,225,120,84),"camp":Rect2(830,196,210,148)}
+		var rect := Rect2i(Transform2D.IDENTITY.scaled(Vector2.ONE*(screen/1280.))*regions[key])
+		check(image.get_region(rect).get_data()!=root.get_texture().get_image().get_region(rect).get_data(),"animation "+key)
+		print("AMBIENT ",screen," ",key," clock=",stamp," draws=",int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+
+
+func _bridge_battle() -> void:
+	_reset_fixture()
+	var pos := M.BRIDGE.get_center()
+	u.stage.focus_world(pos-Vector2(0,33))
+	var brute := _place("brute",pos-Vector2(29,0))
+	var guard := _place("armored",pos+Vector2(31,0),true)
+	_place("skeleton",pos-Vector2(83,12))
+	_place("wolf",pos+Vector2(89,17),true)
+	u.refresh()
+	u.stage.consume_events([_event(brute,guard,56)])
+	await _capture("bridge-battle",.067)
+	for owner in ["neutral","ally","enemy"]:
+		u.battle.d.city.field.posts[0].owner = owner
+		u.battle.d.city.field.posts[0].active = owner=="ally"
+		u.stage.sync_state()
+		u.stage.focus_world(M.ALTAR)
+		await _capture("souls-"+owner,.26)
+		check(u.stage._layout.posts[0].owner==owner,"live shrine "+owner)
 
 
 func _sample() -> int:

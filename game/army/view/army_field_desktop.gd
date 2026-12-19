@@ -195,6 +195,8 @@ func _select(u,box: bool) -> void:
 				changed.append(uid)
 		members = changed
 	f.replace(members)
+	if f.ids:
+		u.sound.play("command_select")
 	f.command_mode = not f.ids.is_empty()
 
 

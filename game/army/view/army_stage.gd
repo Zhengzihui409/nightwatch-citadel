@@ -1976,6 +1976,8 @@ func _paint_open_field() -> void:
 			_actors.render_army(c,inside,_state.tick,_fx,[],Callable(),false)
 		_open.wall.face(c,view)
 		_open.wall.feedback(c,view,time,_state,_preview)
+		var fire := _camp_rect(_camp_kind()) if _state.camp_hp>0 else Rect2()
+		_open.atmosphere(c,view,time,_layout.posts,_sites,fire)
 		actors = outside
 	_actors.render_army(c,actors,_state.tick,_fx,layers,_open.scenery,true,view)
 	for u in visible_units:

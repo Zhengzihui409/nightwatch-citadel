@@ -3,6 +3,8 @@
     python tools/pack_v15_rampart.py --flow <wall-art-20261219/flow> \
         --raw <v15-rampart-raw> [--proof <art-check>]
 
+    python tools/pack_v15_rampart.py --east <v17-juice-raw/gothic_bridge_boulders_sheet_v1.jpg>
+
 No game data or collision mesh is inferred from the paintings. Master JPEGs
 stay outside the game. Pixel positions refer to the uncropped originals.
 """
@@ -91,6 +93,74 @@ def bleed(im, radius=6):
 
 def scale(im, size):
     return im.resize(size, Image.Resampling.LANCZOS)
+
+
+# White master crops and packed (x, y, width, height), in OpenField order.
+EAST = (
+    ((48, 104, 1200, 420), (8, 8, 880, 220)),
+    ((48, 510, 342, 740), (8, 244, 206, 148)),
+    ((355, 525, 656, 730), (230, 244, 210, 130)),
+    ((662, 532, 950, 735), (456, 244, 202, 130)),
+    ((951, 550, 1194, 720), (674, 244, 164, 104)),
+)
+
+
+def east_piece(master, box, size, bridge):
+    rgb = np.float32(master.crop(box))
+    ink = 255 - rgb.min(axis=2)
+    # Keep isolated pebbles, discard disconnected JPEG flecks. Flood the
+    # spaces inside the grass and between stones from white cores too.
+    mask = ink > 22
+    labels, count = ndi.label(mask, np.ones((3, 3)))
+    keep = np.bincount(labels.ravel(), minlength=count + 1) >= 22
+    keep[0] = False
+    outside = ndi.binary_propagation(ink < 10, mask=ink < 29)
+    shape = keep[labels] & ~outside
+    edge = ndi.binary_dilation(~shape, iterations=3)
+    # Local pigment around a black outline differs from the pale river wash.
+    solid = np.maximum(110, .9 * ndi.maximum_filter(ink, size=5))
+    a = np.where(edge, np.minimum(1., ink / solid) * ramp(ink, 19, 52), 1.) * shape
+    rgb = 255 - (255 - rgb) / np.maximum(.09, a[..., None])
+    piece = Image.fromarray(np.dstack((u8(rgb), u8(a * 255))))
+    piece = scale(piece.crop(piece.getbbox()), size)
+    if bridge:
+        x = np.arange(size[0])
+        piece = alpha(piece, ramp(np.minimum(x, x[::-1]), 0, size[0] * .086))
+    return piece
+
+
+def pack_east(src):
+    master = Image.open(src).convert("RGB")
+    assert master.size == (1248, 832)
+    atlas = Image.new("RGBA", (896, 400))
+    for i, (box, (x, y, w, h)) in enumerate(EAST):
+        atlas.paste(east_piece(master, box, (w, h), i == 0), (x, y))
+    # Reserve a full pigment palette for opaque stone, then quantize
+    # translucent contours separately to keep the fade and RGB extrusion.
+    a = np.array(bleed(atlas))
+    indices = np.zeros(a.shape[:2], np.uint8)
+    palette = []
+    # Never let a palette bucket mix fully transparent pixels with the
+    # faintest stroke. Otherwise mipmaps can expose a six-pixel fringe.
+    levels = u8(a[:, :, 3].astype(float) * 13 / 255)
+    for level in range(14):
+        mask = levels == level
+        colors = 144 if level == 13 else (16 if level == 0 else 8)
+        strip = Image.fromarray(a[mask][None, :, :3])
+        quant = strip.quantize(colors, dither=Image.Dither.NONE)
+        indices[mask] = np.asarray(quant)[0] + len(palette)
+        rgb = np.asarray(quant.getpalette(), np.uint8).reshape(-1, 3)[:colors]
+        palette.extend([(*color, round(level * 255 / 13)) for color in rgb])
+    atlas = Image.fromarray(indices)
+    atlas.putpalette(np.array(palette, np.uint8).tobytes(), rawmode="RGBA")
+    out = BytesIO()
+    atlas.save(out, "PNG", optimize=True)
+    data = out.getvalue()
+    assert len(data) <= 300000
+    dest = ART / "east_field_wc.png"
+    if not dest.exists() or dest.read_bytes() != data:
+        dest.write_bytes(data)
+    print(f"{dest.name} {atlas.size} {len(data):,} bytes")
 
 
 def stone(im):
@@ -446,11 +516,19 @@ def live_preview(folder, captures):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--flow", type=Path, required=True)
-    parser.add_argument("--raw", type=Path, required=True)
+    parser.add_argument("--east", type=Path, help="pack only the approved white-background east sheet")
+    parser.add_argument("--flow", type=Path)
+    parser.add_argument("--raw", type=Path)
     parser.add_argument("--proof", type=Path)
     parser.add_argument("--captures", type=Path, help="ARMY_UI_OUT from check_pier and check_pier_scene")
     args = parser.parse_args()
+    if args.east:
+        if args.flow or args.raw or args.proof or args.captures:
+            parser.error("--east is independent of the western plates")
+        pack_east(args.east)
+        return
+    if not args.flow or not args.raw:
+        parser.error("supply --flow and --raw, or --east alone")
     if args.captures and not args.proof:
         parser.error("--captures requires --proof")
     flow = args.flow

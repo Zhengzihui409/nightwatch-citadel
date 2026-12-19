@@ -1086,6 +1086,54 @@ func atmosphere(c: Node2D, view: Rect2) -> void:
 			_wash(c,Rect2(top+Vector2(0,screen.y*.49),screen*Vector2(1.,.51)),Color(RED,0.),Color("ad1026",.4*a))
 
 
+# A diffuse backlight, a passing shadow and a thin, brighter limb.
+# The edges fall off continuously, even at the darkest part of the eclipse.
+static func _moon(lights: Array, p: Vector2, unit: float, t: float, a: float, blood: bool) -> void:
+	var radius := unit*(61. if blood else 48.)
+	var hue := Color("ff4338") if blood else Color("b5d8ff")
+	var rim := Color("ffb16f") if blood else Color("e2f8ff")
+	var shadow := Color("6b0526") if blood else Color("0d1434")
+	_halo(lights,p,radius*4.6,Color(hue,.35*a))
+	_halo(lights,p,radius*2.55,Color(hue,.62*a))
+	_halo(lights,p,radius*1.53,Color(rim,.76*a))
+	var offset := Vector2(-.17,-.2) if blood else Vector2((t-.53)*1.94,-.19)
+	_halo(lights,p+radius*offset,radius*1.5,Color(shadow,.97*a))
+	_halo(lights,p+radius*offset,radius*1.18,Color(shadow,.96*a))
+	for i in 38:
+		var dir := Vector2.from_angle(TAU*i/38.)
+		var glow := smoothstep(-.26,.33,-dir.dot(offset))
+		_halo(lights,p+dir*radius*.91,radius*.34,Color(hue,a*(.13+.32*glow)))
+		_halo(lights,p+dir*radius*.91,radius*.17,Color(rim,a*glow*.83))
+
+
+static func _silk(c: Node2D, origin: Vector2, tip: Vector2, index: int, t: float, a: float) -> Vector2:
+	var last := origin
+	var knot := origin
+	var previous := 0.
+	var alpha := 0.
+	for j in range(1,13):
+		var k := j/12.
+		var drift := sin(PI*k)*(7.*sin(index*3.+t*5.)+3.*sin(k*6.+t*8.+index))
+		var point := origin.lerp(tip,k)+Vector2(drift,0)
+		var width := (.68+.25*cos(index+k*7.+t*4.))*(.78+.39*k)
+		var fade := a*smoothstep(.03,.37,k)*(.78+.18*sin(index+4.*k))
+		for layer in 2:
+			var glow := Color("63ff93") if layer==0 else Color("e5ffe9")
+			var edge := Vector2.RIGHT*(3.8 if layer==0 else 1.)
+			var u := edge*previous
+			var v := edge*width
+			var strength := .22 if layer==0 else 1.
+			var start := Color(glow,alpha*strength)
+			var end := Color(glow,fade*strength)
+			c.draw_primitive([last-u,last+u,point+v,point-v],[start,start,end,end],[])
+		last = point
+		previous = width
+		alpha = fade
+		if j==5+index%4:
+			knot = point
+	return knot
+
+
 func _omen(c: Node2D, view: Rect2, project: Callable, webs: Array, lights: Array) -> void:
 	if last_seen.has(enraged_uid):
 		var king: Vector2 = project.call(_at(enraged_uid))
@@ -1105,14 +1153,12 @@ func _omen(c: Node2D, view: Rect2, project: Callable, webs: Array, lights: Array
 	var screen := view.size
 	var top := view.position
 	var unit := screen.y/720.
-	var sky := top+screen*Vector2(.713,.239)
+	var sky := top+screen*Vector2(.74,.184)
 	match row.kind:
 		"boss_alpha_wolf":
 			var sweep := top+screen*Vector2(-.22+1.6*t,.39)
 			_halo(lights,sweep,screen.x*.54,Color("070d27",.46*a))
-			_halo(lights,sky,130.*unit,tint)
-			Ink.circle(c,sky,47.*unit,tint)
-			Ink.circle(c,sky+Vector2((t-.43)*76.,-8.)*unit,46.*unit,Color("111732",a))
+			_moon(lights,sky,unit,t,a,false)
 			for i in 17:
 				var head := top+screen*Vector2(fposmod(i*.27-2.2*t,1.2)-.1,fposmod(i*.618,1.))
 				var tail := head+Vector2(138.+(i%4)*43.,-15.)*unit
@@ -1129,10 +1175,8 @@ func _omen(c: Node2D, view: Rect2, project: Callable, webs: Array, lights: Array
 				var origin := Vector2(p.x+x,top.y)
 				var end := p+Vector2(.29*x,-34.-(i%3)*36.)
 				var tip := origin.lerp(end,smoothstep(0.,.24,t))
-				var knot := origin.lerp(tip,.48)+Vector2(14.*sin(t*8.+i),0)
-				Ink.polyline(c,[origin,knot,tip],Color("84ff84",.38*a),5.,true)
-				Ink.polyline(c,[origin,knot,tip],Color("e5ffe9",a),1.8,true)
-				_star(c,knot,11.,tint)
+				var knot := _silk(c,origin,tip,i,t,a)
+				_star(c,knot,5.+i%3,tint)
 				_halo(lights,tip,27.,Color(tint,.51*a))
 			_web(c,p-Vector2(0,4),t,webs,lights)
 		"boss_iron_colossus":
@@ -1168,10 +1212,7 @@ func _omen(c: Node2D, view: Rect2, project: Callable, webs: Array, lights: Array
 				Ink.circle(c,q,6.,Color("f1fffb",a))
 				Ink.arc(c,p-Vector2(0,72),54.+10.*i,angle,angle+2.8,24,Color(tint,.66*a),2.,true)
 		"boss_monarch":
-			_halo(lights,sky,234.*unit,Color(RED,a))
-			Ink.circle(c,sky,63.*unit,Color("e32924",a))
-			Ink.arc(c,sky,63.*unit,0.,TAU,54,Color("ffb367",a),3.*unit,true)
-			Ink.circle(c,sky-Vector2(8,9)*unit,55.*unit,Color("760822",.78*a))
+			_moon(lights,sky,unit,t,a,true)
 			_embers(c,view.get_center()+Vector2(0,screen.y*.5),screen.x*.5,screen.y,t,98,Color("ffa54b",a))
 
 
