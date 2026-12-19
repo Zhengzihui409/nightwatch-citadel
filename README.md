@@ -2,7 +2,11 @@
 
 带着一座亡灵城穿过雾谷。开局挑选器官，在工坊给骷髅接上蝠翼，或让前排长出能缠住敌人的蛛丝。战斗中，敌人会从不同方向逼近城墙。你可以把同一队兵撤回城内，沿街换防，再从另一段城墙冲出去。
 
-## V0.16.0 · 类 Mindustry 极简指挥与界面重构
+## V0.17.0 · 暗黑童话表现力、水彩桥石与立体声景版
+
+本机试玩入口：`build/verify-v0.17.0/package/Nightwatch-Field-0.17.0.exe` 与 `build/verify-v0.17.0/package/Nightwatch-Field-0.17.0-debug.apk`（`org.aigame.nightwatch.army.field170`、`versionCode=25`）。图文录像总览见 `build/verify-v0.17.0/index.html`、全景原图 `build/verify-v0.17.0/Nightwatch-0.17.0-Showcase-1920x1080.png`、完整验收与校验见 `REPORT.md` 与 `SHA256SUMS.txt`。导出源提交 `2e1058d`（标签 `milestone/v0.17.0-juice-atmosphere-audio`），沿用 V0.16.0 类 Mindustry 规则 17（`sim`/`data` 相对 V0.16.0 零差异），全面强化战斗特效、五首领环境前兆、东侧水彩拱桥与苔藓岩块、活态飘雾火星与多声道立体声景。
+
+## V0.16.0 · 类 Mindustry 极简指挥与界面重构（上版回退）
 
 本机试玩入口：`build/verify-v0.16.0/package/Nightwatch-Field-0.16.0.exe` 与 `build/verify-v0.16.0/package/Nightwatch-Field-0.16.0-debug.apk`（`org.aigame.nightwatch.army.field160`、`versionCode=24`）。图文录像总览见 `build/verify-v0.16.0/index.html`、原图 `build/verify-v0.16.0/Nightwatch-0.16.0-Command-1920x1080.png`、完整验收与校验见 `REPORT.md` 与 `SHA256SUMS.txt`。导出源提交 `4103017`（标签 `milestone/v0.16.0-mindustry-command`），新局默认启用 **规则 17**，旧存档按原规则兼容。
 
