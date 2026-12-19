@@ -223,6 +223,8 @@ static func can_offer(d: Dictionary, id: String) -> bool:
 		"soul_bell":
 			return s.has("field") or C.LANE_Y.size() == 2 and C.BRIDGE_LEFT <= C.BRIDGE_RIGHT
 		"lantern_path":
+			if d.rules_version==C.COMMAND_RULES:
+				return true
 			for b in s.barracks:
 				if b.card_id != "" and not City.resolve_card(s, s.cards[b.card_id]).over_mana_cap:
 					return true

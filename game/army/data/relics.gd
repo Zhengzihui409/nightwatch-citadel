@@ -1,4 +1,7 @@
 extends RefCounted
+const C = preload("res://army/data/config.gd")
+const LANTERN_CAPTURE_BONUS := 40 # %
+const LANTERN_HEAL_BONUS := 50 # %
 ## 批次、引导和持续时间均按模拟步计。折扣与价格按点计。
 const LIMIT := 4
 const CATEGORIES := ["fusion", "tactics", "economy"]
@@ -35,6 +38,16 @@ const EVENTS := {
 	"mine_iou":{"name":"坑道里的借据", "options":["borrow","skip"], "advance":6, "debt":8,
 		"effect":"预支6金，下波胜利从大厅收入扣8金"},
 }
+
+
+static func effect(id: String, rules: int) -> String:
+	if rules==C.COMMAND_RULES:
+		match id:
+			"soul_bell":
+				return "每波首次移动、疾走、集火或撤退加速50%，到达、目标消失或改令后结束"
+			"lantern_path":
+				return "引魂台占领速度+%d%%，范围内友军每秒回复量+%d%%"%[LANTERN_CAPTURE_BONUS,LANTERN_HEAL_BONUS]
+	return DEFS[id].effect
 
 
 static func has_relic(city: Dictionary, id: String) -> bool:

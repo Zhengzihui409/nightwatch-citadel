@@ -71,11 +71,13 @@ func start(prep: Dictionary = Forge.initial_state(), wave: Dictionary = Waves.fo
 	events = []
 	if wave.get("rules_version",0) >= C.SUPPLY_RULES:
 		if wave.rules_version in C.FIELD_VERSIONS:
-			if not city.has("field"):
+			if not city.has("field") or (wave.rules_version==C.COMMAND_RULES and not M.command(city.field)):
 				M.migrate(city,wave.rules_version)
 			M.forecast(city,wave)
 			d.report.gate_hits = []
 			d.report.post_owner = city.field.posts[0].owner
+			if wave.rules_version==C.COMMAND_RULES:
+				d.report.altar_heals = 0
 		elif wave.rules_version >= C.FLAG_RULES:
 			if not city.has("flags"):
 				Flags.init(city)
@@ -411,6 +413,7 @@ func confirm_assign_barrack(slot: int, card_id: String, lane: int = -1) -> Dicti
 		b.card_id = card_id
 		b.next_tick = p.due_tick
 		b.erase("cycle_ticks")
+		b.erase("free_pending")
 		_city_action("barrack_assign", p.duplicate())
 	else:
 		b.pending_card_id = card_id
@@ -419,6 +422,10 @@ func confirm_assign_barrack(slot: int, card_id: String, lane: int = -1) -> Dicti
 
 
 func configure_supply(slot: int, policy: String, priority: int) -> bool:
+	if d.wave.get("rules_version")==C.COMMAND_RULES:
+		if priority!=1 or policy not in ["advance","stop"]:
+			return false
+		return field_issue({"op":"barrack_pause","slot":slot,"paused":policy=="stop"}).ok
 	if not d.has("supply") or d.result or slot < 0 or slot >= d.city.barracks.size() \
 			or priority not in [0,1,2] or policy not in ["advance","stock","stop"]:
 		return false
@@ -432,6 +439,8 @@ func configure_supply(slot: int, policy: String, priority: int) -> bool:
 
 
 func set_floor_mana(value: int) -> bool:
+	if d.wave.get("rules_version")==C.COMMAND_RULES and value!=0:
+		return false
 	if not d.has("supply") or d.result or value < 0 or value > d.city.mana_cap:
 		return false
 	d.city.mana_floor = value
@@ -657,6 +666,8 @@ func _depart_batch(id: String, lane: int, x: float, source: String, count: int, 
 		lane = int(dest.y>M.GATE.y)
 		card.depart = {"pos":dest,"behavior":"defend" if row.has("pos") else barrack.behavior,
 			"origin":dest if source=="active" else M.GATE}
+		if M.command(d.city.field):
+			card.depart.rally_target = barrack.rally_target
 		if d.city.field.has("wall_x") and source!="active":
 			card.depart.origin = d.city.field.origins[row.slot]
 		if row.has("landings"):
@@ -763,16 +774,16 @@ func _dispatch() -> void:
 			_batch(enemy, row.lane, row.pos.x if d.city.has("field") else C.BARRACKS_X, "enemy", row.count, row.id)
 
 
-func _drum_schedule(b: Dictionary) -> void:
+func _drum_schedule(b: Dictionary, opening_batch := false) -> void:
 	var r: Dictionary = d.roguelike
 	if r.opening.get("drum_id") != b.instance_id:
 		return
-	if d.tick == 0:
-		var advance := Rogue.drum_advance(b.next_tick, d.wave.time_limit_ticks)
+	if d.tick == 0 or opening_batch:
+		var advance := Rogue.drum_advance(b.next_tick-d.tick, d.wave.time_limit_ticks-d.tick)
 		if advance > 0:
 			r.battle_used.empty_coffin_drum = {"advance":advance, "second_tick":b.next_tick - advance}
 			b.next_tick -= advance
-			b.cycle_ticks = b.next_tick
+			b.cycle_ticks = b.next_tick-d.tick
 	elif r.battle_used.has("empty_coffin_drum") and d.tick == r.battle_used.empty_coffin_drum.second_tick:
 		# 第三批从原第二批时刻计算。即使中途升级或换产也不额外赚一个周期。
 		b.next_tick += r.battle_used.empty_coffin_drum.advance
@@ -852,7 +863,18 @@ func _trigger(organ: String, amount := 0) -> void:
 		r.organ_amounts[organ] = r.organ_amounts.get(organ, 0) + amount
 
 
-func _hit(target: Dictionary, amount: int, damage: Dictionary) -> int:
+func _retaliate(target: Dictionary, attacker_uid: int) -> void:
+	if d.wave.get("rules_version")!=C.COMMAND_RULES or target.enemy or target.x<M.GATE.x or attacker_uid<=0:
+		return
+	if target.retaliate_uid!=attacker_uid:
+		if target.retaliate_uid>0 and d.tick<target.retaliate_switch and d.tick<target.retaliate_until:
+			return
+		target.retaliate_uid = attacker_uid
+		target.retaliate_switch = d.tick+C.RETALIATE_CD
+	target.retaliate_until = d.tick+C.RETALIATE_TICKS
+
+
+func _hit(target: Dictionary, amount: int, damage: Dictionary, attacker_uid := -1) -> int:
 	if "iron_plate" in target.organs:
 		var saved := floori(amount * C.PLATE_REDUCTION)
 		amount -= saved
@@ -861,6 +883,8 @@ func _hit(target: Dictionary, amount: int, damage: Dictionary) -> int:
 	if d.has("skill") and Tactics.protected(d,target):
 		amount = roundi(amount*(1.0-C.LORD_SKILLS.warden.reduction))
 	damage[target.uid] = damage.get(target.uid, 0) + amount
+	if amount>0 and not target.enemy:
+		_retaliate(target,attacker_uid)
 	return amount
 
 
@@ -871,6 +895,8 @@ func _effects(u: Dictionary, damage: Dictionary) -> void:
 		if d.has("skill") and Tactics.protected(d,u):
 			poison = roundi(poison*(1.0-C.LORD_SKILLS.warden.reduction))
 		damage[u.uid] = damage.get(u.uid, 0) + poison
+		if poison>0 and not u.enemy:
+			_retaliate(u,u.poison_source)
 		if u.enemy: # 造物战报只统计我方施毒
 			_trigger("venom_sac", C.POISON_DAMAGE)
 		_emit("poison_tick", {"uid":u.poison_source, "target":u.uid, "amount":poison})
@@ -889,7 +915,7 @@ func _effects(u: Dictionary, damage: Dictionary) -> void:
 		area.amount = C.SLAM_DAMAGE
 		for v in d.units:
 			if not v.enemy and (not v.has("deployed") or v.x>=M.GATE.x) and Vector2(u.x,u.y).distance_to(Vector2(v.x,v.y)) <= radius:
-				_hit(v, C.SLAM_DAMAGE, damage)
+				_hit(v, C.SLAM_DAMAGE, damage,u.uid)
 				area.targets.append(v.uid)
 		_emit("boss_slam", area)
 
@@ -993,7 +1019,7 @@ func _strike(u: Dictionary, target: Dictionary, damage: Dictionary) -> void:
 		target.slow_until = target.root_until + web.slow
 		_emit("web_root", {"uid": u.uid, "target": target.uid, "until": target.root_until})
 	var remaining := maxi(0, target.hp - damage.get(target.uid, 0))
-	amount = _hit(target, amount, damage)
+	amount = _hit(target, amount, damage,u.uid)
 	if "soul_siphon" in u.organs:
 		_siphon(u)
 	if "frost_touch" in u.organs:
@@ -1015,6 +1041,8 @@ func _strike(u: Dictionary, target: Dictionary, damage: Dictionary) -> void:
 	if "thorn_shell" in target.organs and u.reach <= C.MELEE:
 		var reflected := ceili(amount * C.REFLECT)
 		damage[u.uid] = damage.get(u.uid, 0) + reflected
+		if reflected>0 and not u.enemy:
+			_retaliate(u,target.uid)
 		_trigger("thorn_shell", reflected)
 		_emit("thorn_reflect", {"uid":target.uid, "target":u.uid, "amount":reflected})
 	_emit("hit", {"uid": u.uid, "target": target.uid, "amount": amount})
@@ -1169,9 +1197,26 @@ func heal(uid: int, amount: int) -> int:
 	return 0
 
 
+func _altar(u: Dictionary, post: Dictionary) -> void:
+	if d.tick%C.TICK_HZ!=0 or u.hp>=u.current_max_hp:
+		return
+	var pct := C.ALTAR_HEAL_PCT
+	if Relics.has_relic(d.city,"lantern_path"):
+		pct *= 1.0+Relics.LANTERN_HEAL_BONUS/100.0
+	var amount := mini(u.current_max_hp-u.hp,maxi(1,roundi(u.current_max_hp*pct)))
+	u.hp += amount
+	d.report.altar_heals += amount
+	_emit("altar_pulse",{"uid":u.uid,"pos":post.pos,"amount":amount})
+
+
 func _decay(u: Dictionary) -> void:
 	if not u.get("deployed",true):
 		return
+	if not u.enemy and d.wave.get("rules_version")==C.COMMAND_RULES:
+		var post: Dictionary = d.city.field.posts[0]
+		if post.active and M.point(u).distance_squared_to(post.pos)<=post.radius*post.radius:
+			_altar(u,post)
+			return
 	if d.tick < u.get("stitch_until",0):
 		return
 	u.age += 1
@@ -1224,6 +1269,9 @@ func _casualties(damage: Dictionary) -> void:
 	for u in d.units:
 		if not u.enemy and "volatile_core" in u.organs and damage.get(u.uid, 0) >= u.hp:
 			_blast(u, damage)
+	# Exclude lethal hits and freeze a contested aura before this tick's decay.
+	if d.wave.get("rules_version")==C.COMMAND_RULES:
+		Field.capture(self,false,damage)
 	var alive := []
 	var split := []
 	var bosses := []
@@ -1312,6 +1360,7 @@ func _finish(result: String) -> void:
 			d.rotation.clear()
 		for b in d.city.barracks:
 			b.stock.clear()
+			b.erase("free_pending")
 	for row in d.wave.plan:
 		if row.actual_tick < 0:
 			row.cancelled = true
@@ -1364,8 +1413,13 @@ func step() -> Array:
 		if d.city.mana >= d.city.mana_cap:
 			d.regen = 0
 		else:
-			d.regen += d.city.regen_pct
 			var period := C.SUPPLY_PERIOD if d.has("supply") else C.MANA_PERIOD
+			if d.wave.get("rules_version")==C.COMMAND_RULES:
+				# Keep both percentage factors integral, including lord and building bonuses.
+				period *= 100
+				d.regen += d.city.regen_pct*(100 + (C.ALTAR_REGEN_BONUS if d.city.field.posts[0].active else 0))
+			else:
+				d.regen += d.city.regen_pct
 			if d.regen >= period * 100:
 				d.regen -= period * 100
 				d.city.mana += 1
@@ -1375,7 +1429,7 @@ func step() -> Array:
 		Tactics.advance(self)
 	_dispatch()
 	_casualties(_combat())
-	if d.city.has("field"):
+	if d.city.has("field") and d.wave.get("rules_version")!=C.COMMAND_RULES:
 		Field.capture(self)
 	_update_lines()
 	# 失控当拍即取消，防止两次边界之间重新夺回后误落地。

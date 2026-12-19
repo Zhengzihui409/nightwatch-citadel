@@ -21,7 +21,10 @@ static func begin(battle) -> void:
 		var b: Dictionary = d.city.barracks[i]
 		b.stock.clear()
 		if b.card_id:
-			_make(battle,i,true)
+			if d.wave.get("rules_version")==C.COMMAND_RULES and b.policy=="stop":
+				b.free_pending = true
+			else:
+				_make(battle,i,true)
 
 
 static func blocked(s: Dictionary, b: Dictionary, d := {}) -> String:
@@ -58,6 +61,13 @@ static func advance(battle) -> void:
 	var d: Dictionary = battle.d
 	var marches: Array = d.supply.marches
 	var continuous: bool = d.city.get("field",{}).has("wall_x")
+	var command: bool = d.wave.get("rules_version")==C.COMMAND_RULES
+	if command and battle._open():
+		for slot in d.city.barracks.size():
+			var camp: Dictionary = d.city.barracks[slot]
+			if camp.has("free_pending") and camp.policy=="advance":
+				camp.erase("free_pending")
+				_make(battle,slot,true)
 	if continuous:
 		_launch(battle)
 	while not continuous and marches and marches[0].next_tick <= d.tick:
@@ -66,13 +76,17 @@ static func advance(battle) -> void:
 			d.supply.get_or_add("assembly",[]).append(row)
 			continue
 		battle._depart_batch(row.card_id,row.lane,C.GATE_X,"auto",row.count,row.instance_id,row.get("flag",0),row)
-	if d.city.has("field"):
+	if d.city.has("field") and not command:
 		Squads.muster(battle)
 		Squads.allocate(battle)
 	if not battle._open():
 		return
 	for b in d.city.barracks:
 		if b.card_id and blocked(d.city,b,d):
+			if command and d.roguelike.opening.get("drum_id")==b.instance_id:
+				var drum: Dictionary = d.roguelike.battle_used.get("empty_coffin_drum",{})
+				if drum and drum.second_tick==b.next_tick and d.tick<=b.next_tick:
+					drum.second_tick += 1
 			b.next_tick = maxi(d.tick,b.next_tick) + 1
 	var i := head(d)
 	while i >= 0:
@@ -128,13 +142,16 @@ static func _make(battle, slot: int, free: bool) -> void:
 		if d.supply.has("made"):
 			var made: Dictionary = d.supply.made
 			made[card.id] = made.get(card.id,0) + card.batch
-		var prior: int = b.stock.get(card.id,0)
-		b.stock[card.id] = prior + card.batch
-		Squads.allocate(battle)
-		var extra: int = b.stock.get(card.id,0) - prior
-		if b.policy == "advance" and extra > 0:
-			take(b,card.id,extra)
-			march(d,slot,card.id,b.lane,extra)
+		if d.wave.get("rules_version")==C.COMMAND_RULES:
+			march(d,slot,card.id,b.lane,card.batch)
+		else:
+			var prior: int = b.stock.get(card.id,0)
+			b.stock[card.id] = prior + card.batch
+			Squads.allocate(battle)
+			var extra: int = b.stock.get(card.id,0) - prior
+			if b.policy == "advance" and extra > 0:
+				take(b,card.id,extra)
+				march(d,slot,card.id,b.lane,extra)
 	elif b.policy != "advance":
 		b.stock[card.id] = b.stock.get(card.id,0) + card.batch
 	elif d.city.has("flags"):
@@ -153,7 +170,7 @@ static func _make(battle, slot: int, free: bool) -> void:
 		march(d,slot,card.id,b.lane,card.batch)
 	b.next_tick = d.tick + battle.barrack_interval_ticks(slot)
 	b.erase("cycle_ticks")
-	battle._drum_schedule(b)
+	battle._drum_schedule(b,free and d.wave.get("rules_version")==C.COMMAND_RULES)
 
 
 static func march(d: Dictionary, slot: int, id: String, lane: int, count: int, flag := 0) -> void:

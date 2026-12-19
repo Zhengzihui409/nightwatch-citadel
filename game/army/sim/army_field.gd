@@ -14,6 +14,11 @@ static func preview(b, o: Dictionary) -> Dictionary:
 	if not d.city.has("field") or d.result:
 		return b._reject("当前不能下令")
 	var op = o.get("op")
+	var command := M.command(d.city.field)
+	if command and op in ["rally_point","barrack_pause"]:
+		return City.field_preview(d.city,o,d.camp_hp>0 and not d.wave.camp_invulnerable)
+	if command and op not in M.COMMAND_ORDERS and op!="skill":
+		return b._reject("当前不能下令")
 	if str(op).begins_with("team_"):
 		return Squads.preview(d.city,o,b)
 	if op=="stance":
@@ -30,7 +35,7 @@ static func preview(b, o: Dictionary) -> Dictionary:
 		p.merge({"reason":"","path":[],"cost":0,"ticks":C.LORD_SKILLS[d.city.lord_id].ticks,
 			"radius":M.SKILL_RADIUS,"pos":pos})
 		return p
-	if op not in M.ORDERS or not o.get("ids") is Array:
+	if (not command and op not in M.ORDERS) or not o.get("ids") is Array:
 		return b._reject("请选择部队")
 	var ids := []
 	var start := Vector2.ZERO
@@ -57,11 +62,16 @@ static func preview(b, o: Dictionary) -> Dictionary:
 		pos = M.point(mark)
 	else:
 		target = 0
-		if op=="retreat":
+		if command and op=="retreat":
+			if pos==null:
+				pos = Vector2(12,start.y)
+			if not pos is Vector2 or pos.x>=M.GATE.x:
+				return b._reject("请选城内空地")
+		elif op=="retreat":
 			pos = Vector2(12,start.y) if d.city.field.has("wall_x") else M.GATE
 		elif op=="hold" and pos==null:
 			pos = start
-	if op in ["move","attack_move","hold","retreat"] and pos is Vector2:
+	if op in ["move","rush","attack_move","hold","retreat"] and pos is Vector2:
 		pos = M.floor_point(d.city.field,pos)
 	if not M.walkable(d.city.field,pos):
 		return b._reject("请选空地")
@@ -82,6 +92,12 @@ static func issue(b, o: Dictionary) -> Dictionary:
 	if not p.ok:
 		return p
 	var d: Dictionary = b.d
+	if o.op in ["rally_point","barrack_pause"]:
+		City.apply_factory(d.city,p)
+		if o.op=="barrack_pause" and p.paused and d.supply.waiting[1]==p.slot:
+			d.supply.waiting[1] = -1
+		p.seq = b._record("field",o.duplicate(true))
+		return p
 	if p.has("team"):
 		if p.has("ticket") and o.get("ticket") != p.ticket:
 			return b._reject("请重新选择储兵")
@@ -122,8 +138,11 @@ static func issue(b, o: Dictionary) -> Dictionary:
 				members.append(u)
 		for u in members:
 			u.erase("assembly")
-		assign(members,o.op,p.pos,p.target,p.seq,d.city.field)
-		if o.op in ["move","attack_move","retreat"] and R.has_relic(d.city,"soul_bell") and not d.roguelike.battle_used.has("soul_bell"):
+		var command := M.command(d.city.field)
+		var op: String = "retreat" if command and o.op in ["move","rush"] and p.pos.x<M.GATE.x else o.op
+		assign(members,op,p.pos,p.target,p.seq,d.city.field)
+		var eligible := op in ["move","rush","focus","retreat"] if command else op in ["move","attack_move","retreat"]
+		if eligible and R.has_relic(d.city,"soul_bell") and not d.roguelike.battle_used.has("soul_bell"):
 			d.roguelike.battle_used.soul_bell = {"seq":p.seq,"uids":p.ids.duplicate()}
 			for u in members:
 				u.intent.bell = true
@@ -152,12 +171,12 @@ static func assign(members: Array, op: String, pos: Vector2, target := 0, group 
 		var slot := pos+heading.orthogonal()*column-heading*depth
 		var center := pos
 		if field.has("wall_x"):
-			if op=="retreat":
+			if op=="retreat" and not M.command(field):
 				center = M.floor_point(field,Vector2(12,u.y))
 				slot = center
 			if (slot.x<M.GATE.x)!=(center.x<M.GATE.x):
 				slot.x = center.x
-			if op in ["move","attack_move","hold","retreat","rally"]:
+			if op in ["move","rush","attack_move","hold","retreat","rally"]:
 				slot = M.floor_point(field,slot)
 		u.intent = {"op":op,"pos":center,"target":target,"group":group,
 			"slot":slot if M.walkable(field,slot) else center,"heading":heading}
@@ -222,18 +241,23 @@ static func _dispatch(b, o: Dictionary) -> Dictionary:
 		"due_tick":d.tick+ticks,"eta_sec":ticks*C.STEP}
 
 
-static func capture(b, closing := false) -> void:
+static func capture(b, closing := false, damage := {}) -> void:
 	var d: Dictionary = b.d
+	var command := M.command(d.city.field)
 	for p in d.city.field.posts:
 		var n := [0,0]
 		if not closing:
 			for u in d.units:
+				if command and u.hp<=damage.get(u.uid,0):
+					continue
 				if M.point(u).distance_squared_to(p.pos)<=p.radius*p.radius:
 					n[int(u.enemy)] += 1
 		var side := "enemy" if n[1] else ("ally" if n[0] else "neutral")
 		var frozen: bool = n[0]>0 and n[1]>0
 		p.contested = frozen or (side!="neutral" and p.owner!="neutral" and p.owner!=side)
 		if not frozen:
+			if command and (side!=p.claim or side=="neutral" or p.owner==side):
+				p.remainder = 0
 			if side=="neutral" or p.owner==side:
 				p.elapsed = 0
 				p.claim = "neutral"
@@ -241,8 +265,15 @@ static func capture(b, closing := false) -> void:
 				if side!=p.claim:
 					p.claim = side
 					p.elapsed = 0
-				p.elapsed += mini(4,1+n[0]+n[1])
+				var progress := mini(4,1+n[0]+n[1])
+				if command and side=="ally" and R.has_relic(d.city,"lantern_path"):
+					var bonus: int = p.remainder + progress*R.LANTERN_CAPTURE_BONUS
+					progress += floori(bonus/100.0)
+					p.remainder = bonus%100
+				p.elapsed += progress
 				if p.elapsed>=M.CAPTURE*2:
+					if command:
+						p.remainder = 0
 					p.owner = side
 					p.claim = "neutral"
 					p.elapsed = 0
@@ -257,7 +288,12 @@ static func valid(d: Dictionary) -> bool:
 	if not M.valid(d.city) or not d.report.get("gate_hits") is Array or d.report.get("post_owner")!=d.city.field.posts[0].owner:
 		return false
 	var field: Dictionary = d.city.field
-	if field.has("wall_x")!=(d.wave.get("rules_version")==C.WALL_RULES):
+	if field.has("wall_x")!=(d.wave.get("rules_version") in C.WALL_VERSIONS):
+		return false
+	var command := M.command(field)
+	if command!=(d.wave.get("rules_version")==C.COMMAND_RULES):
+		return false
+	if command and (d.orders or d.supply.ticket or not d.report.get("altar_heals") is int or d.report.altar_heals<0):
 		return false
 	if field.has("wall_x"):
 		var total := 0
@@ -299,8 +335,16 @@ static func valid(d: Dictionary) -> bool:
 			return false
 		seen[u.uid] = true
 		var i: Dictionary = u.intent
-		if not i.get("group") is int or not i.get("heading") is Vector2 or not M.walkable(field,i.get("pos")) or not M.walkable(field,i.get("slot")) or not i.get("target") is int \
-				or (i.get("op") not in M.ORDERS and i.get("op") not in ["attack","rally","capture"]):
+		if not i.get("group") is int or not i.get("heading") is Vector2 or not M.walkable(field,i.get("pos")) or not M.walkable(field,i.get("slot")) or not i.get("target") is int:
+			return false
+		if command and not u.enemy:
+			if i.get("op") not in M.COMMAND_ORDERS or u.team or u.has("assembly") or i.target<0 or i.target>d.uid:
+				return false
+			if not u.get("retaliate_uid") is int or u.retaliate_uid < -1 or u.retaliate_uid>d.uid or u.retaliate_uid in [0,u.uid] \
+					or not u.get("retaliate_until") is int or not u.get("retaliate_switch") is int \
+					or u.retaliate_switch<0 or u.retaliate_until<u.retaliate_switch or u.retaliate_until>d.tick+C.RETALIATE_TICKS:
+				return false
+		elif i.get("op") not in M.ORDERS and i.get("op") not in ["attack","rally","capture"]:
 			return false
 	for row in d.supply.marches:
 		if row.has("pos") and not M.walkable(field,row.pos):

@@ -109,7 +109,7 @@ func start(run_seed: int = C.DEFAULT_SEED, starter_id := "default", chapter_id :
 			"current_node":chapter_map.start_node, "visited_nodes":[chapter_map.start_node],
 			"stage_index":1, "stage_wave":1, "last_migration":{}})
 	Rogue.bind(d, Rogue.initial(d.mode == CHAPTER if enable_roguelike == null else enable_roguelike))
-	if d.rules_version in [C.OPENING_RULES,C.WALL_RULES]:
+	if d.rules_version in [C.OPENING_RULES] + C.WALL_VERSIONS:
 		d.opening_offer = {"options":Opening.options(d), "picked":""}
 	d.wave = _wave_for(d)
 	if d.city.has("field"):
@@ -808,7 +808,9 @@ func restore(data: Dictionary) -> bool:
 		return false
 	if (next.rules_version in C.FIELD_VERSIONS) != next.city.has("field") or (next.city.has("field") and not Field.valid(next.city)):
 		return false
-	if (next.rules_version==C.WALL_RULES)!=next.city.get("field",{}).has("wall_x"):
+	if (next.rules_version in C.WALL_VERSIONS)!=next.city.get("field",{}).has("wall_x"):
+		return false
+	if (next.rules_version==C.COMMAND_RULES)!=Field.command(next.city.get("field",{})):
 		return false
 	if (next.rules_version in [C.FLAG_RULES,C.TACTICS_RULES]) != next.city.has("flags"):
 		return false
@@ -868,7 +870,7 @@ static func _matches_scout(active: Dictionary, scout: Dictionary) -> bool:
 			return false
 		if scout.get("rules_version") in C.FIELD_VERSIONS and (batch.get("pos")!=scout.plan[i].pos or batch.get("post")!=scout.plan[i].post):
 			return false
-		if scout.get("rules_version")==C.WALL_RULES and (batch.get("task")!=scout.plan[i].task or batch.get("route")!=scout.plan[i].route \
+		if scout.get("rules_version") in C.WALL_VERSIONS and (batch.get("task")!=scout.plan[i].task or batch.get("route")!=scout.plan[i].route \
 				or batch.due_tick<scout.plan[i].plan_tick or batch.due_tick>scout.plan[i].plan_tick+C.SUPPRESS_LIMIT \
 				or (batch.actual_tick!=-1 and batch.actual_tick<batch.due_tick)):
 			return false
@@ -881,10 +883,10 @@ static func _matches_scout(active: Dictionary, scout: Dictionary) -> bool:
 func field_preview(order: Dictionary) -> Dictionary:
 	if battle:
 		return battle.field_preview(order)
-	return City.field_preview(d.city,order)
+	return City.field_preview(d.city,order,not d.wave.get("camp_invulnerable",false) and d.wave.camp_hp>0)
 
 
 func field_issue(order: Dictionary) -> Dictionary:
 	if battle:
 		return battle.field_issue(order)
-	return City.field_issue(d.city,order)
+	return City.field_issue(d.city,order,not d.wave.get("camp_invulnerable",false) and d.wave.camp_hp>0)

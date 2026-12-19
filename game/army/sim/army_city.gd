@@ -82,10 +82,17 @@ static func prepare_supply(s: Dictionary) -> void:
 static func valid_supply(s: Dictionary) -> bool:
 	if not s.get("mana_floor") is int or s.mana_floor < 0 or s.mana_floor > s.mana_cap:
 		return false
+	var command := Field.command(s.get("field",{}))
+	if command and s.mana_floor!=0:
+		return false
 	for b in s.barracks:
 		if b.get("priority") not in [0,1,2] or b.get("policy") not in ["advance","stock","stop"] or not b.get("stock") is Dictionary:
 			return false
 		if s.phase != "battle" and not b.stock.is_empty():
+			return false
+		if command and (b.priority!=1 or b.policy=="stock" or b.stock):
+			return false
+		if command and b.has("free_pending") and (s.phase!="battle" or b.free_pending!=true or not b.card_id):
 			return false
 		for id in b.stock:
 			if id not in s.cards or not b.stock[id] is int or b.stock[id] <= 0:
@@ -284,7 +291,37 @@ static func valid(s: Dictionary) -> bool:
 	return expected == s and s.morgue.size() <= s.morgue_capacity
 
 
-static func field_preview(s: Dictionary, order: Dictionary) -> Dictionary:
+static func _factory_preview(s: Dictionary, order: Dictionary, camp_open: bool) -> Dictionary:
+	var slot = order.get("slot")
+	if s.phase not in ["prep","battle"] or order.get("op") not in ["rally_point","barrack_pause"]:
+		return _reject("当前不能部署")
+	if not slot is int or slot<0 or slot>=s.barracks.size():
+		return _reject("请选择兵营")
+	var p := {"ok":true,"reason":"","ids":[],"cost":0,"ticks":0,"slot":slot,"path":[]}
+	if order.op=="barrack_pause":
+		if not order.get("paused") is bool:
+			return _reject("请选择兵营和行动")
+		p.paused = order.paused
+		return p
+	var target = order.get("target",-1)
+	if not target is int or target not in [-1,0]:
+		return _reject("请重新选择目标")
+	if target==0 and not camp_open:
+		return _reject("无法攻击敌营")
+	var pos = Field.CAMP if target==0 else order.get("pos")
+	if not Field.walkable(s.field,pos):
+		return _reject("请选空地")
+	p.pos = Field.floor_point(s.field,pos)
+	p.target = target
+	p.path = Field.route(s.field,s.field.origins[slot],p.pos)
+	if not p.path:
+		return _reject("此处无法到达")
+	return p
+
+
+static func field_preview(s: Dictionary, order: Dictionary, camp_open := false) -> Dictionary:
+	if Field.command(s.get("field",{})):
+		return _factory_preview(s,order,camp_open)
 	if s.has("field") and s.phase == "prep" and str(order.get("op")).begins_with("team_"):
 		return Squads.preview(s,order)
 	if not s.has("field") or s.phase not in ["prep","battle"] or order.get("op")!="stance":
@@ -302,12 +339,23 @@ static func field_preview(s: Dictionary, order: Dictionary) -> Dictionary:
 		"pos":pos,"path":Field.route(s.field,s.field.origins[slot] if s.field.has("wall_x") else Field.GATE,pos)}
 
 
-static func field_issue(s: Dictionary, order: Dictionary) -> Dictionary:
-	var p := field_preview(s,order)
+static func field_issue(s: Dictionary, order: Dictionary, camp_open := false) -> Dictionary:
+	var p := field_preview(s,order,camp_open)
 	if p.ok and p.has("team"):
 		Squads.apply(s,order,p)
+	elif p.ok and Field.command(s.field):
+		apply_factory(s,p)
 	elif p.ok:
 		var b: Dictionary = s.barracks[p.slot]
 		b.behavior = p.behavior
 		b.pos = p.pos
 	return p
+
+
+static func apply_factory(s: Dictionary, p: Dictionary) -> void:
+	var b: Dictionary = s.barracks[p.slot]
+	if p.has("paused"):
+		b.policy = "stop" if p.paused else "advance"
+	else:
+		b.pos = p.pos
+		b.rally_target = p.target

@@ -44,7 +44,7 @@ static func previews(city: Dictionary, organ: String) -> Dictionary:
 
 
 static func valid(d: Dictionary) -> bool:
-	if d.rules_version not in [C.OPENING_RULES, C.WALL_RULES]:
+	if d.rules_version not in [C.OPENING_RULES] + C.WALL_VERSIONS:
 		return not d.has("opening_offer")
 	var offer = d.get("opening_offer")
 	if not offer is Dictionary or not offer.get("options") is Array or offer.options.size() != 3 \

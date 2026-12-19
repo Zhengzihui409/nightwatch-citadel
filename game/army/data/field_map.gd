@@ -24,6 +24,7 @@ const SKILL_RADIUS := 172.0
 const SIDES := ["ally","enemy","neutral"]
 const BEHAVIORS := ["attack","defend","rally"]
 const ORDERS := ["move","attack_move","focus","follow","retreat","hold"]
+const COMMAND_ORDERS := ["move","rush","focus","retreat","hold"]
 
 
 const YARD := Rect2(-820,0,900,1250)
@@ -167,22 +168,37 @@ static func layout(teams := []) -> Dictionary:
 		"claim":"neutral","elapsed":0,"progress":0.0,"contested":false,"active":false}]}
 
 
+static func command(field: Variant) -> bool:
+	return field is Dictionary and field.get("rules_version")==C.COMMAND_RULES
+
+
 static func defaults(city: Dictionary) -> void:
 	if city.field.has("wall_x"):
 		city.field.origins = _origins(city)
+	if command(city.field):
+		city.mana_floor = 0
 	for b in city.barracks:
 		b.get_or_add("behavior","defend")
 		b.get_or_add("pos",WATCH)
+		if command(city.field):
+			b.get_or_add("rally_target",-1)
+			b.priority = 1
+			b.policy = "stop" if b.get("policy")=="stop" else "advance"
 
 
 static func migrate(city: Dictionary, rules := C.FIELD_RULES) -> void:
 	var previous: Dictionary = city.get("field",{})
 	city.field = layout(previous.get("teams",[]))
-	if rules==C.WALL_RULES:
+	if rules in C.WALL_VERSIONS:
 		city.field.merge(_city_map(city))
 	city.field.next_team = previous.get("next_team",1)
-	for b in city.barracks:
-		b.pos = CAMP if b.get("behavior")=="attack" else WATCH
+	if rules==C.COMMAND_RULES:
+		city.field.rules_version = rules
+		city.field.teams = []
+		city.field.posts[0].remainder = 0
+	else:
+		for b in city.barracks:
+			b.pos = CAMP if b.get("behavior")=="attack" else WATCH
 	defaults(city)
 
 
@@ -214,7 +230,7 @@ static func _fronts(w: Dictionary) -> void:
 
 # 锁定侦察表，不消耗额外随机数，不增减原预算。第二波开始首两批普通兵走侧翼。
 static func plan(w: Dictionary) -> void:
-	if w.get("rules_version")==C.WALL_RULES:
+	if w.get("rules_version") in C.WALL_VERSIONS:
 		_fronts(w)
 		# 旧 lane 仅保留原预算、统计和压制上限，不再代表地图方位。
 		var lead := "中部" if w.wave_type=="boss_hunt" or w.plan[0].task=="press" else ("北侧" if w.plan[0].pos.y<GATE.y else "南侧")
@@ -337,9 +353,13 @@ static func valid(city: Dictionary) -> bool:
 		return false
 	if p.active!=(p.owner=="ally" and not p.contested) or (p.elapsed==0)!=(p.claim=="neutral"):
 		return false
+	if command(f) and (f.teams or not p.get("remainder") is int or p.remainder<0 or p.remainder>=100 or (p.elapsed==0 and p.remainder)):
+		return false
 	if city.phase!="battle" and (p.elapsed or p.contested):
 		return false
 	for b in city.barracks:
 		if b.get("behavior") not in BEHAVIORS or not walkable(f,b.get("pos")):
+			return false
+		if command(f) and (not b.get("rally_target") is int or b.rally_target not in [-1,0] or (b.rally_target==0 and b.pos!=CAMP)):
 			return false
 	return true

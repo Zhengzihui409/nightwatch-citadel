@@ -42,8 +42,14 @@ const TACTICS_RULES := 13
 const FIELD_RULES := 14
 const OPENING_RULES := 15
 const WALL_RULES := 16
-const FIELD_VERSIONS := [FIELD_RULES, OPENING_RULES, WALL_RULES]
+const COMMAND_RULES := 17
+const WALL_VERSIONS := [WALL_RULES, COMMAND_RULES]
+const FIELD_VERSIONS := [FIELD_RULES, OPENING_RULES, WALL_RULES, COMMAND_RULES]
 const CHAPTER_VERSIONS := [8,9,10,SUPPLY_RULES,FLAG_RULES,TACTICS_RULES] + FIELD_VERSIONS
+const ALTAR_REGEN_BONUS := 25 # 占有引魂台时自然回灵加速，百分数
+const ALTAR_HEAL_PCT := 0.04 # 每秒按当前生命上限回复的比例
+const RETALIATE_CD := 2 * TICK_HZ # 步，反击切换目标的最短间隔
+const RETALIATE_TICKS := 5 * TICK_HZ # 步，最后一次受击后追击时间
 const LORD_SKILLS := {
 	"warden":{"name":"城火壁垒","ticks":4*TICK_HZ,"radius":104.0,"reduction":0.40},
 	"stitcher":{"name":"续魂针","ticks":5*TICK_HZ,"heal":0.20},
