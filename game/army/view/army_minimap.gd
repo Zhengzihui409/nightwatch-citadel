@@ -69,7 +69,10 @@ func _available(u) -> bool:
 func reserve(u) -> void:
 	if _available(u):
 		# Keep the right column free for the battle purse and relic case.
-		position = Vector2(u.width-(364 if u.phase==u.BATTLE else 228),73)
+		var inset := 364 if u.phase==u.BATTLE else 228
+		if u.phase==u.BATTLE and u.command_rules():
+			inset = 312 if u.view.roguelike.relics else 228
+		position = Vector2(u.width-inset,73)
 		u.regions[KEY] = Rect2(position,SIZE)
 	else:
 		hide()

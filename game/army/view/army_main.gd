@@ -161,6 +161,7 @@ func _ready() -> void:
 			# Save only membership, never a half gesture or unconfirmed order.
 			# The first live sync also drops any team that no longer exists.
 			field.restore_selection(saved.snapshot.get("wall_selection_v1"),battle.d.units)
+			field.command_mode = command_rules() and not field.ids.is_empty()
 		var choices = saved.snapshot.get("visual_variants",{})
 		if choices is Dictionary:
 			visual_variants = choices.duplicate(true)
@@ -281,7 +282,7 @@ func _depart(record := {}, retry := false) -> void:
 		return
 	elif not world.can_depart(self, world.selected) or not run.start(
 			Campaign.pick_random_seed(run.d.run_seed), profile.d.selected_starter, "fog_valley",
-			profile.d.selected_lord, null, profile.d.selected_difficulty, C.WALL_RULES):
+			profile.d.selected_lord, null, profile.d.selected_difficulty, C.COMMAND_RULES):
 		return
 	world = null
 	if (prep.has("flags") or prep.has("field")):
@@ -414,8 +415,14 @@ func _film() -> bool:
 	return reveal_left>0 or finale_left>0 or migration_left>0 or recycle_time>0
 
 
+func command_rules() -> bool:
+	return run.d.get("rules_version",0)==C.COMMAND_RULES
+
+
 # 共用精确手势入口，不改玩家倍速。松手、模式切换和平台中断均清空。
 func begin_precision(kind: String) -> void:
+	if command_rules():
+		return
 	if phase==BATTLE and (prep.has("flags") or prep.has("field")):
 		precision = kind
 		stage.set_overlay(hud.overlay(self))
@@ -434,12 +441,14 @@ func continuous_field() -> bool:
 
 
 func city_slow() -> bool:
+	if command_rules():
+		return false
 	return city.open() if continuous_field() else is_in_city()
 
 
 func playback_speed() -> float:
 	return Battle.effective_speed(speed,city_slow(),battle.paused or hud.legend,
-			precision!="" and prep.get("precise",prep.has("field")))
+			not command_rules() and precision!="" and prep.get("precise",prep.has("field")))
 
 
 func _cancel_press() -> void:
@@ -528,8 +537,14 @@ func back() -> void:
 			inspect({})
 		elif hud.menu:
 			hud.menu = false
+			if command_rules():
+				battle.paused = false
+		elif command_rules() and battle.paused:
+			battle.paused = false
 		elif city.open():
 			city.close()
+		elif command_rules() and (field.command_mode or field.ids):
+			field.clear_command()
 		elif hud.mode != "" or hud.lane >= 0:
 			hud.cancel()
 			hud.lane = -1
@@ -608,7 +623,7 @@ func _process(delta: float) -> void:
 		queue_redraw()
 		return
 	if phase==PREP:
-		if field.aim:
+		if field.aim or command_rules():
 			field.tick(self,delta)
 		if stage.has_method("set_preview_state") and workshop.page!="forge":
 			stage.tick_visual(delta,false)
@@ -905,7 +920,7 @@ func _input(e: InputEvent) -> void:
 	if minimap.capture(self,e):
 		return
 	if phase in [PREP,BATTLE] and prep.has("field") and not (confirm_reset or _film()) \
-			and (phase==BATTLE or field.aim or workshop.can_pan(self)):
+			and (phase==BATTLE or field.aim or workshop.can_pan(self) or (command_rules() and workshop.modal=="camp")):
 		if field.desktop.input(self,e):
 			return
 		if field.input(self,e):
@@ -1218,7 +1233,7 @@ func _draw_page() -> void:
 		if phase==BATTLE and continuous_field() and not hud.menu:
 			# Keep the squad controls and the cost of a change in production visible.
 			y = 132 if hud.enrage_left>0 else 74
-			span = minf(span,SANS.get_string_size(message,HORIZONTAL_ALIGNMENT_LEFT,-1,18).x+46)
+			span = minf(width-60 if command_rules() else span,SANS.get_string_size(message,HORIZONTAL_ALIGNMENT_LEFT,-1,18).x+46)
 		panel(Rect2((width-span)/2,y,span,44),INK,GOLD)
 		label(message,width/2,y+22,18,GOLD)
 	minimap.sync(self)

@@ -1395,6 +1395,10 @@ func _fallback_camp() -> String:
 	return "bastion" if _state.wave.wave_type == "timed_siege" else "keep"
 
 
+func camp_hit(pos: Vector2) -> bool:
+	return _layout.has("wall_x") and _camp_rect(_camp_kind(),false).grow(10).has_point(_field.transform.affine_inverse()*pos)
+
+
 func _camp_rect(kind: String, shaken := true) -> Rect2:
 	if _layout:
 		var foot := _map(_layout.camp)+Vector2(127,57)*(_width/1280.)
@@ -1891,4 +1895,6 @@ func _paint_open_field() -> void:
 			_fx.frost_ring(c,u.feet,u.uid)
 	_fx.danger_marks(c,visible_units,rims)
 	_fx.draw(c,_field_fx,view,_shake)
+	if _overlay.get("command",false):
+		_open.command_targets(c,_overlay,_by_id,time)
 	Landscape.motes(c,view,time)

@@ -181,6 +181,9 @@ func draw(u) -> void:
 func field_camps(u) -> void:
 	# A late run can devote all three plots to barracks.
 	u.camp_art.sync(u,true)
+	if u.command_rules():
+		_command_camps(u)
+		return
 	var width: int = u.camp_art.card_width()
 	var split: int = u.camp_art.card_split()
 	for i in u.view.city.barracks.size():
@@ -199,6 +202,108 @@ func field_camps(u) -> void:
 		else:
 			u.regions["field/select_camp/%d"%i] = Rect2(x,618,split,86)
 			u.regions["field/manage/%d"%i] = Rect2(x+split,618,width-split,86)
+
+
+func _command_camps(u) -> void:
+	var r := Rect2(18,618,86,86)
+	if u.field.command_mode:
+		u.draw_rect(Rect2(1,1,u.width-2,718),Color(u.ICE,.66),false,2)
+	if not u.field.aim:
+		u.regions["field/command"] = r
+	for i in u.view.city.barracks.size():
+		var b: Dictionary = u.view.city.barracks[i]
+		var x: int = u.camp_art.COMMAND_X+(u.camp_art.COMMAND_WIDTH+7)*i
+		var box := Rect2(x,618,u.camp_art.COMMAND_WIDTH,86)
+		var members: Array = u.field.from_camp.get(b.instance_id,[])
+		if u.city.id==b.instance_id or (members and members.all(func(uid): return uid in u.field.ids)):
+			ThemeArt.thin_plate(u,box,Color.TRANSPARENT,u.ICE)
+		u.draw_rect(Rect2(x+7,696,80*b.progress,3),u.MUTED if b.policy=="stop" else u.ICE)
+		u.label(str(members.size()),x+74,678,18,u.ICE if members else u.MUTED)
+		if not u.field.aim:
+			# Regions resolve in insertion order. Only the flag overlays the card.
+			u.regions["field/manage/%d"%i] = Rect2(x+51,618,43,43)
+			u.regions["field/select_camp/%d"%i] = box
+		else:
+			u.regions["field/block_camp/%d"%i] = box
+
+
+# The panel uses the same resolved card and upgrade quote as the production clock.
+func command_panel(u,i: int) -> Rect2:
+	var prep: bool = u.phase==u.PREP
+	var city: Dictionary = u.prep if prep else u.view.city
+	var b: Dictionary = city.barracks[i]
+	var idle: Array = city.cards.keys() if prep else u.view.idle_cards
+	if prep:
+		for other in city.barracks:
+			idle.erase(other.card_id)
+	var choice: String = u.workshop.candidate if prep else u.city.choice
+	var offset: int = u.workshop.picker_start if prep else u.city.offset
+	var selected := choice in idle
+	var height := 165+(70 if idle else 0)+(58 if selected else 0)
+	var x := 18.0
+	var y := 601.0-height
+	var box := Rect2(x,y,386,height)
+	u.panel(box,Color("0b1421f5"))
+	var ui = u.hud.field_ui
+	ui.action(u,"close" if prep else "city/close","close",Rect2(x+328,y+11,48,48))
+	var card := {}
+	var stopped: bool = b.policy=="stop"
+	if b.card_id:
+		card = City.resolve_card(city,city.cards[b.card_id],city.buildings[b.instance_id].interval_pct)
+		u.camp_art.face(u,card,Rect2(x+11,y+9,64,64))
+		u.label(card.name+" ×%d"%card.batch,x+82,y+27,20,u.CREAM,true,true)
+		u.label("%d灵/批"%card.cost,x+276,y+27,18,u.ICE)
+		u.draw_rect(Rect2(x+82,y+57,133,5),u.EDGE)
+		if not prep:
+			u.draw_rect(Rect2(x+82,y+57,133*b.progress,5),u.MUTED if stopped else u.ICE)
+		var text := "%.1fs"%((card.interval_ticks if prep else b.remaining_ticks)*C.STEP)
+		if stopped:
+			text = "已暂停"
+		elif not prep and b.status and b.status!="就绪":
+			text = b.status
+		u.label(text,x+272,y+59,18,u.MUTED if stopped else u.ICE)
+	else:
+		u.label("空营",x+61,y+41,21,u.MUTED)
+	y += 85
+	var upgrade: Dictionary = City.preview_upgrade(city,b.instance_id) if prep else u.battle.preview_upgrade(b.instance_id)
+	var available := upgrade.has("cost")
+	var w := 93 if available else 177
+	u.button("field/rally/%d"%i,Rect2(x+12,y,w,66),"集结点","ice")
+	u.button("field/production/%d/"%i+("play" if stopped else "stop"),
+		Rect2(x+20+w,y,w,66),"继续" if stopped else "暂停","gold" if stopped else "")
+	if available:
+		var r := Rect2(x+214,y,160,66)
+		var color: Color = u.GOLD if upgrade.ok else u.MUTED
+		u.hud._plate(u,r,u.INK,color if upgrade.ok else u.EDGE)
+		var price := "%d金"%upgrade.cost if upgrade.ok else "差%d金"%(upgrade.cost-city.gold)
+		var after: Dictionary = upgrade.after
+		var result := "Lv%d → Lv%d"%[upgrade.before.level,after.level]
+		if card:
+			var new_card := City.resolve_card(city,city.cards[b.card_id],after.interval_pct)
+			result = "%.1fs → %.1fs"%[card.interval_ticks*C.STEP,new_card.interval_ticks*C.STEP]
+		u.label("升级  "+price,r.get_center().x,y+19,18,color)
+		u.label(result,r.get_center().x,y+46,18,u.CREAM if upgrade.ok else u.MUTED)
+		if upgrade.ok:
+			u.regions[("upgrade/"+b.instance_id) if prep else "city/upgrade"] = r
+	y += 74
+	if idle:
+		if offset>=idle.size():
+			offset = 0
+		for j in range(offset,mini(offset+5,idle.size())):
+			var key: String = idle[j]
+			var r := Rect2(x+12+62*(j-offset),y,56,59)
+			u.hud._plate(u,r,u.INK,u.ICE if key==choice else u.EDGE)
+			u.camp_art.face(u,City.resolve_card(city,city.cards[key]),r.grow(-2))
+			u.regions[("change/" if prep else "city/pick/")+key] = r
+		if idle.size()>5:
+			var next := offset+5 if offset+5<idle.size() else 0
+			ui.action(u,("picker/" if prep else "city/page/")+str(next),"next",Rect2(x+322,y,52,59))
+		if selected:
+			var next_card := City.resolve_card(city,city.cards[choice])
+			var text := "换产%s  每批%d灵"%[next_card.name,next_card.cost]
+			u.button("assign/"+choice if prep else "city/assign",Rect2(x+12,y+68,362,52),
+				text if prep else text+"  重新计时","gold")
+	return box
 
 
 func quick_draw(u,i: int) -> Rect2:

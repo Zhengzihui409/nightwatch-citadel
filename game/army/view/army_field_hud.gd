@@ -17,6 +17,18 @@ const GUIDE := [
 	["star","点亮后优先补员，每次只选一队。"],
 	["teleport","守住引魂台就能在附近传送，敌人靠近时暂停传送。"]
 ]
+const COMMAND_PC := [
+	["team","左键点选或拖框，Shift 增减，双击选同类。"],
+	["move","右键移动，双击疾走，点城内撤回。"],
+	["focus","右键点敌人集火，选兵营后右键设集结点。"],
+	["eye","中键拖动或 WASD 移镜，滚轮缩放。"]
+]
+const COMMAND_TOUCH := [
+	["team","点指挥后拖框，点友军增减，双击选同类。"],
+	["move","点地移动，双击疾走，点城内撤回。"],
+	["focus","点敌人集火，点兵营小旗改集结点。"],
+	["eye","双指移镜或缩放，也可以拖小地图。"]
+]
 var art: Script = ThemeArt
 
 
@@ -53,6 +65,8 @@ func draw(u) -> void:
 		if not OS.has_feature("mobile"):
 			guide = DESKTOP+guide.slice(4)
 		guide.push_front(["advance","点兵营头像选本营现役兵，点右侧改新兵去向。"])
+		if u.command_rules():
+			guide = COMMAND_TOUCH if f.last_touch else COMMAND_PC
 		var y := 360-(guide.size()*53+117)/2
 		u.dialog(678,guide.size()*53+117)
 		for row in guide:
@@ -74,7 +88,7 @@ func draw(u) -> void:
 		return
 	u.hud.supply.field_camps(u)
 	if f.aim:
-		if u.is_in_city():
+		if u.is_in_city() and not u.command_rules():
 			_travel(u,true)
 		draw_aim(u)
 		return
@@ -88,6 +102,9 @@ func draw(u) -> void:
 		icon(u,f.order.op,marker,u.ICE if f.quote.ok else u.RED,42)
 	if u.city.open():
 		u.city.draw(u)
+		return
+	if u.command_rules():
+		_alerts(u)
 		return
 	if u.is_in_city():
 		var offset := 98 if u.continuous_field() else 0
@@ -103,6 +120,35 @@ func draw(u) -> void:
 	else:
 		_alerts(u)
 		_squads(u)
+
+
+# Keep input regions live, but cache only what the strip actually displays.
+func command_selection(u) -> Dictionary:
+	var f = u.field
+	if not f.ids or f.aim or u.city.open():
+		return {}
+	var groups: Dictionary = f.groups()
+	if f.page>=groups.size():
+		f.page = 0
+	var n := mini(PAGE,groups.size()-f.page)
+	var width := n*71+170+(58 if groups.size()>PAGE else 0)
+	var end_cards: float = u.camp_art.COMMAND_X+(u.camp_art.COMMAND_WIDTH+7)*u.view.city.barracks.size()
+	var x := maxf(end_cards+10,(u.width-width)*.5)
+	var strip := {"faces":[],"more":groups.size()>PAGE}
+	for i in range(f.page,f.page+n):
+		var kind: String = groups.keys()[i]
+		var list: Array = groups[kind]
+		var row: Dictionary = f.by_id[list[0]]
+		strip.faces.append([x,row.kind,row.organs,u.creation_variants(row.kind,row.organs),list.size()])
+		u.regions["field/face/"+kind] = Rect2(x,629,65,65)
+		x += 71
+	if strip.more:
+		u.regions["field/page/%d"%((f.page+PAGE) if f.page+PAGE<groups.size() else 0)] = Rect2(x,631,51,60)
+		x += 58
+	strip.x = x
+	u.regions["field/retreat"] = Rect2(x,630,103,62)
+	u.regions["field/clear"] = Rect2(x+111,630,58,62)
+	return strip
 
 
 func _selection(u) -> void:
@@ -323,6 +369,14 @@ func draw_aim(u) -> void:
 	var name := "确定"
 	var hint := ""
 	match o.op:
+		"rally_point":
+			var note: String = p.reason if f.order and not ok else "点地图设集结点，点敌营进攻"
+			var left: float = maxf(x-178,630 if u.phase==u.BATTLE else 0)
+			u.panel(Rect2(left,628,358,64))
+			u.label(note,left+150,660,18,u.RED if f.order and not ok else u.ICE)
+			action(u,"field/cancel","close",Rect2(left+296,633,54,54))
+			u.regions["field/block"] = Rect2(left,628,358,64)
+			return
 		"stance":
 			text = "%d 号营新兵"%[o.slot+1]+("在这里防守" if o.behavior=="defend" else "到这里集结")
 		"dispatch":

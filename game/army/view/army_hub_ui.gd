@@ -302,8 +302,11 @@ func _specimen(u,r: Rect2,c: Dictionary,index: int) -> void:
 
 func _info(u,x: float,c: Dictionary) -> void:
 	if category in ["organs","relics"]:
-		var lines: Array = u.workshop.effect_lines(c.id) if category=="organs" else [u.RogueUI.guide_rule(c.id)]
-		var size := Vector2(624,136+33*lines.size() if category=="organs" else 146)
+		var rules: int = u.run.d.rules_version if u.has_run else C.COMMAND_RULES
+		var lines: Array = u.workshop.effect_lines(c.id) if category=="organs" else [u.RogueUI.guide_rule(c.id,rules)]
+		if category=="relics" and u.SANS.get_string_size(lines[0],HORIZONTAL_ALIGNMENT_LEFT,-1,19).x>450:
+			lines = [lines[0].left(18),lines[0].substr(18)]
+		var size := Vector2(624,136+33*lines.size() if category=="organs" else 146+26*(lines.size()-1))
 		var at: Vector2 = u.workshop._popup(u,size,Vector2(x,360))
 		var rect := Rect2(at+Vector2(18,21),Vector2(104,104))
 		u.label(c.name,at.x+140,at.y+39,25,u.GOLD,true,true)

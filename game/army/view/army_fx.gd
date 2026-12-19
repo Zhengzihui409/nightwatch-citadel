@@ -10,7 +10,7 @@ const MINT := Color("60ffb2")
 const FROST := Color("54eaff")
 const FIRE := Color("ff5320")
 const HOWL := Color("deefff")
-const ROUTINE := ["slash","spark","arrow","shot"]
+const ROUTINE := ["slash","spark","arrow","shot","altar_pulse"]
 const RIM_SEGMENTS := 88
 const LIMIT := 256
 const Rampart = preload("res://army/view/army_rampart.gd")
@@ -145,6 +145,8 @@ func consume(events: Array, city := {}, contact := Callable()) -> void:
 			var trigger: Array = GRAFT_TRIGGERS[e.type]
 			graft_pulse[id] = {"organ":trigger[0],"until":clock+trigger[1],"span":trigger[1]}
 		match e.type:
+			"altar_pulse":
+				_add("altar_pulse",e.pos,.82,Vector2.ZERO,Color("86ecff"),id)
 			"spawn":
 				if e.get("is_boss",false):
 					boss_arrive[id] = clock+0.68
@@ -682,6 +684,18 @@ func draw(c: Node2D, project: Callable, visible: Rect2, shake_structures := true
 			fade *= 0.69*_strike_alpha(impact)
 		var col := Color(f.tint,fade)
 		match f.type:
+			"altar_pulse":
+				if last_seen.has(f.seed_id):
+					p = project.call(_at(f.seed_id))
+				if not visible.grow(84).has_point(p):
+					continue
+				lights.append([Rect2(p-Vector2(44,66),Vector2(88,89)),Color(f.tint,.8*fade)])
+				for i in 4:
+					var h := fposmod(t+i*.25,1.)
+					var star := p+Vector2(sin(f.seed_id+i*2.4+t)*23,-6-70*h)
+					var shine := Color(f.tint.lightened(.35),sin(h*PI)*sqrt(fade))
+					Ink.line(c,star-Vector2(0,6),star+Vector2(0,6),shine,2,true)
+					Ink.line(c,star-Vector2(4,0),star+Vector2(4,0),shine,2,true)
 			"furnace_distill":
 				_distill(c,p-Vector2(0,22),project.call(f.q)-Vector2(0,18),t,lights)
 			"summon_link":

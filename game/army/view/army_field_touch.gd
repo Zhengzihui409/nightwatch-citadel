@@ -1,5 +1,12 @@
 extends RefCounted
 ## A press owns its target until release. Only issue() can cross the simulation boundary.
+const M = preload("res://army/data/field_map.gd")
+const COMMAND_DOUBLE_MS := 360
+const RECEIPT_SECONDS := .7
+var command_mode := false
+var last_ground := Vector2.INF
+var last_ground_ms := -1000
+var last_touch := OS.has_feature("mobile")
 const HOLD := 0.36
 const DOUBLE_MS := 330
 const STEP_PX := 23.0
@@ -131,7 +138,48 @@ func replace(chosen: Array, squad := 0) -> void:
 	confirm.clear()
 
 
+func clear_command() -> void:
+	replace([])
+	command_mode = false
+	last_id = ""
+	last_ground_ms = -1000
+	receipt = {}
+
+
+func camp_slot(u) -> int:
+	if aim.get("op")=="rally_point":
+		return aim.slot
+	if u.phase==u.PREP:
+		return u.workshop.camp if u.workshop.modal=="camp" else -1
+	return u.city._slot(u.view.city)
+
+
+func on_camp(u,at: Vector2) -> bool:
+	var delta := at-screen(u,M.CAMP)
+	return delta.length()<=58 or u.stage.camp_hit(u._local(at))
+
+
+func rally_order(u,slot: int,at: Vector2) -> Dictionary:
+	return {"op":"rally_point","slot":slot,"target":0 if on_camp(u,at) else -1,
+		"pos":u.stage.screen_to_world(u._local(at))}
+
+
+# Lock UID and destination on press. Only a successful march arms double tap.
+func command_tap(u) -> void:
+	var draft := {"ids":ids.duplicate()}
+	if target and target.enemy:
+		draft.merge({"op":"focus","target":target.uid})
+	elif on_camp(u,u.origin):
+		draft.merge({"op":"focus","target":0})
+	else:
+		var pos: Vector2 = u.stage.screen_to_world(u._local(u.origin))
+		var twice: bool = Time.get_ticks_msec()-last_ground_ms<=COMMAND_DOUBLE_MS and screen(u,last_ground).distance_to(u.origin)<=60
+		draft.merge({"op":"retreat" if pos.x<M.GATE.x else ("rush" if twice else "move"),"pos":pos})
+	_draft(u,draft)
+
+
 func cancel(u) -> void:
+	last_ground_ms = -1000
 	desktop.reset()
 	roster.close()
 	if mode=="count":
@@ -175,10 +223,16 @@ func issue(u,o: Dictionary) -> bool:
 		return false
 	if OS.is_debug_build() and OS.has_feature("android"):
 		print("ARMY_ISSUED tick=",u.view.get("tick",0)," order=",sent)
-	if o.op in ["move","attack_move","retreat","focus","follow"]:
+	if u.command_rules():
+		last_ground_ms = Time.get_ticks_msec() if o.op=="move" else -1000
+		if o.op=="move":
+			last_ground = r.pos
+	if o.op in ["move","attack_move","retreat","focus","follow","rush","hold","rally_point"]:
 		receipt = {"field_marker":r.pos,"field_mode":o.op,"field_path":r.path.duplicate(),
 			"field_target":o.get("target",-1),"field_ok":true}
-		receipt_left = .8
+		receipt_left = RECEIPT_SECONDS if u.command_rules() else .8
+		if o.op=="rally_point":
+			receipt.field_slot = o.slot
 	if u.phase==u.PREP:
 		u.checkpoint()
 	else:
@@ -220,6 +274,29 @@ func focus(u,pos: Vector2) -> void:
 
 func overlay(u,data: Dictionary) -> Dictionary:
 	data.field_selected = ids.duplicate()
+	if u.command_rules():
+		data.command = true
+		if receipt and not aim and not order:
+			data.pulse = receipt_left/RECEIPT_SECONDS
+			data.pulse_pos = receipt.field_marker
+			data.pulse_target = receipt.field_target
+		var slot := camp_slot(u)
+		if slot<0 and data.has("pulse"):
+			slot = receipt.get("field_slot",-1)
+		if slot>=0:
+			var city: Dictionary = u.prep if u.phase==u.PREP else u.view.city
+			var b: Dictionary = city.barracks[slot]
+			data.flag_from = city.field.origins[slot]
+			data.flag_pos = b.pos
+			data.flag_attack = b.rally_target==0
+			if order.get("op")=="rally_point":
+				data.flag_pos = quote.get("pos",order.pos)
+				data.flag_attack = order.target==0
+				data.flag_path = quote.get("path",[])
+				data.flag_ok = quote.get("ok",false)
+			return data
+		if not order:
+			return data
 	if not order and aim.get("op")=="stance":
 		var barracks: Array = u.prep.barracks if u.phase==u.PREP else u.view.city.barracks
 		var camp: Dictionary = barracks[aim.slot]
@@ -281,15 +358,19 @@ func _double(key: String) -> bool:
 	return false
 
 
+func visible_kind(u,row: Dictionary) -> Array:
+	var chosen := []
+	var visible := Rect2(0,62,u.width,658)
+	for ally in by_id.values():
+		if not ally.enemy and shape(ally)==shape(row) and visible.has_point(foot(u,ally)):
+			chosen.append(ally.uid)
+	return chosen
+
+
 func _tap_ally(u,row: Dictionary) -> void:
 	var uid: int = row.uid
 	if _double("unit/%d"%uid):
-		var chosen := []
-		var visible := Rect2(0,62,u.width,658)
-		for ally in by_id.values():
-			if not ally.enemy and shape(ally)==shape(row) and visible.has_point(foot(u,ally)):
-				chosen.append(ally.uid)
-		replace(chosen)
+		replace(visible_kind(u,row))
 	elif uid in ids:
 		ids.erase(uid)
 		pool.erase(uid)
@@ -329,7 +410,11 @@ func tick(u,dt: float) -> void:
 		if receipt_left<=0:
 			receipt = {}
 			redraw(u)
+		elif u.command_rules():
+			redraw(u)
 	if u.finger==-1:
+		return
+	if u.command_rules() and mode!="aim":
 		return
 	if mode=="count":
 		if u.pointer.y>=704:
@@ -382,6 +467,8 @@ func pick_site(u,pos: Vector2) -> Dictionary:
 func open_site(u,pos: Vector2) -> void:
 	var item: Dictionary = u.pick_city_slot(pos)
 	if item and item.get("id")==site.get("id") and item.get("plot")==site.get("plot"):
+		if u.command_rules():
+			clear_command()
 		u.city.select(item)
 	site = {}
 
@@ -392,6 +479,8 @@ func ground_allowed(u) -> bool:
 
 func _begin(u) -> void:
 	receipt = {}
+	if u.pressed!="ground":
+		last_ground_ms = -1000
 	elapsed = 0
 	target = {}
 	var key: String = u.pressed
@@ -422,6 +511,22 @@ func _begin(u) -> void:
 		u.begin_precision(aim.op)
 		_aim_point(u)
 		return
+	if u.phase==u.BATTLE and u.command_rules():
+		target = u.unit_at(u.origin)
+		site = {} if command_mode and ids else pick_site(u,u.origin)
+		if site:
+			mode = "site"
+		elif target and not target.enemy:
+			mode = "ally"
+		else:
+			last_id = ""
+			mode = "ground"
+			if ids:
+				command_tap(u)
+		return
+	if u.phase==u.PREP and u.command_rules() and u.workshop.modal=="camp":
+		mode = "dismiss_camp"
+		return
 	if u.phase==u.PREP or u.city.open():
 		return
 	target = u.unit_at(u.origin)
@@ -451,6 +556,9 @@ func _begin(u) -> void:
 
 
 func _aim_point(u) -> void:
+	if aim.op=="rally_point":
+		_draft(u,rally_order(u,aim.slot,u.pointer) if u.hit(u.pointer)=="ground" else {})
+		return
 	if u.hit(u.pointer)!="ground" or not ground_allowed(u) or (u.continuous_field() and u.pick_city_slot(u.pointer)):
 		_draft(u,{})
 		return
@@ -463,7 +571,7 @@ func _drag(u,previous: Vector2) -> void:
 	if mode=="count":
 		_count(u)
 	elif mode=="aim":
-		if elapsed<AIM_LOCK and u.origin.distance_to(u.pointer)>TOUCH_SLOP:
+		if aim.op!="rally_point" and elapsed<AIM_LOCK and u.origin.distance_to(u.pointer)>TOUCH_SLOP:
 			mode = "pan"
 			u.end_precision()
 			_draft(u,{})
@@ -475,7 +583,7 @@ func _drag(u,previous: Vector2) -> void:
 	elif mode=="box":
 		u.queue_redraw()
 	elif u.origin.distance_to(u.pointer)>TOUCH_SLOP:
-		if mode=="long":
+		if mode=="long" or (command_mode and mode in ["ground","ally","site"]):
 			mode = "box"
 			_draft(u,{})
 		elif mode in ["map","site","waiting","ground","ally","enemy"]:
@@ -506,20 +614,33 @@ func _release(u) -> void:
 	mode = ""
 	u.end_precision()
 	if before=="box":
+		last_ground_ms = -1000
+		last_id = ""
 		replace(in_box(u))
 	elif before=="aim":
 		_aim_point(u)
+		if aim.op=="rally_point" and order and issue(u,order):
+			aim = {}
 	elif before=="count" or before=="pan":
+		last_ground_ms = -1000
 		if not ground_allowed(u) and aim and aim.op=="skill":
 			cancel(u)
 	elif before=="button" and key=="floor":
 		u.activate(key,pos)
 	elif key==hit and hit!="blocked" and u.origin.distance_to(pos)<=TOUCH_SLOP:
-		if before=="portrait":
+		if before=="dismiss_camp":
+			u.workshop.modal = ""
+		elif before=="portrait":
 			var members: Array = groups().get(key.trim_prefix("field/face/"),[])
 			replace(members.filter(func(uid): return uid in ids))
 		elif before=="ally" and target and by_id.has(target.uid):
+			if u.command_rules():
+				u.city.close()
+				command_mode = true
+				last_ground_ms = -1000
 			_tap_ally(u,target)
+		elif before=="ground" and not order and u.command_rules():
+			u.city.close()
 		elif before=="waiting":
 			u.tell("编队集结中")
 		elif before=="site":
@@ -565,7 +686,10 @@ func input(u,e: InputEvent) -> bool:
 			u.touches.erase(id)
 			if u.pinching:
 				if not u.touches:
+					var preserved := aim if aim.get("op")=="rally_point" else {}
 					u._cancel_press()
+					aim = preserved
+					redraw(u)
 				return true
 		elif not motion or u.touches.has(id):
 			u.touches[id] = e.position
@@ -574,7 +698,9 @@ func input(u,e: InputEvent) -> bool:
 			var mid: Vector2 = (pair[0]+pair[1])*.5
 			var span: float = pair[0].distance_to(pair[1])
 			if not u.pinching:
+				var preserved := aim if aim.get("op")=="rally_point" else {}
 				cancel(u)
+				aim = preserved
 				u.pinching = true
 				u.finger = -1
 				u.pressed = ""
@@ -620,6 +746,10 @@ func act(u,key: String) -> void:
 		u.message_time = 0
 	var action := key.get_slice("/",1)
 	var arg := key.get_slice("/",2)
+	if u.command_rules() and (action in ["roster","assist","supply"] or action.begins_with("team")):
+		return
+	if not u.command_rules() and action in ["command","rally","production"]:
+		return
 	match action:
 		"roster":
 			roster.act(u,key)
@@ -631,8 +761,20 @@ func act(u,key: String) -> void:
 			if not u.profile.save(u.profile_slot):
 				u.tell("减速设置未保存")
 			u.save_run()
+		"command":
+			var enable := not command_mode
+			cancel(u)
+			u.city.close()
+			clear_command()
+			command_mode = enable
+		"rally":
+			if u.phase==u.PREP:
+				u.workshop.modal = ""
+			start_aim(u,{"op":"rally_point","slot":int(arg)})
+		"production":
+			issue(u,{"op":"barrack_pause","slot":int(arg),"paused":key.get_slice("/",3)=="stop"})
 		"clear":
-			replace([])
+			clear_command()
 		"page":
 			page = int(arg)
 		"cancel":
@@ -676,17 +818,22 @@ func act(u,key: String) -> void:
 			var camp: Dictionary = u.view.city.barracks[int(arg)]
 			var members: Array = from_camp.get(camp.instance_id,[])
 			u.city.close()
+			if u.command_rules():
+				clear_command()
+				command_mode = true
 			if members:
 				replace(members)
 			else:
 				u.tell(NO_MEMBERS if u.continuous_field() else "已出城  0")
 		"manage":
+			if u.command_rules():
+				clear_command()
 			var camp: Dictionary = u.view.city.barracks[int(arg)]
 			if u.city.id==camp.instance_id:
 				u.city.close()
 			else:
 				u.city.select({"type":"building","id":camp.instance_id,"screen_rect":u.regions[key]})
-				u.city.quick = true
+				u.city.quick = not u.command_rules()
 		"supply":
 			var supply = u.hud.supply
 			if arg in ["walk","teleport","count"] and stock_press!={"card_id":supply.id,"count":supply.count,"slot":supply.slot}:

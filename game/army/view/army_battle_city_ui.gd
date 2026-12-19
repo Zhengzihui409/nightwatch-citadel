@@ -91,7 +91,10 @@ func draw(u) -> void:
 	var v: Dictionary = u.view
 	var slot := _slot(v.city)
 	if slot>=0 and v.has("field"):
-		bounds = u.hud.supply.quick_draw(u,slot) if quick else u.hud.supply.field_draw(u,slot,selected_x)
+		if u.command_rules():
+			bounds = u.hud.supply.command_panel(u,slot)
+		else:
+			bounds = u.hud.supply.quick_draw(u,slot) if quick else u.hud.supply.field_draw(u,slot,selected_x)
 		return
 	var b: Dictionary = v.city.buildings.get(id,{})
 	var upgrade: Dictionary = u.battle.preview_upgrade(id) if b and b.kind != "workshop" else {}

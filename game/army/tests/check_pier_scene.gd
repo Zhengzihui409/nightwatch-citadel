@@ -16,6 +16,8 @@ func run() -> void:
 		u.free()
 		cleanup(slot)
 	print("PIER_SCENE checks=",checks," failures=",failures," render=",renders)
+	# Let the audio thread release the last impact before ObjectDB shutdown.
+	await create_timer(1.2).timeout
 	quit(int(failures>0))
 
 

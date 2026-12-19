@@ -28,7 +28,7 @@ func cold_resume() -> void:
 func choose() -> String:
 	var offer: Dictionary = loaded().opening_offer
 	print("OPEN seed=",u.run.d.run_seed," slot=",slot," options=",offer.options)
-	check(u.run.d.rules_version==C.WALL_RULES and u.run.opening_pending() and not u.sync_pending,"new run")
+	check(u.run.d.rules_version==C.COMMAND_RULES and u.run.opening_pending() and not u.sync_pending,"new run")
 	var discoveries: Dictionary = u.profile.d.discoveries.duplicate(true)
 	var city := u.prep.duplicate(true)
 	for id in offer.options:
@@ -97,6 +97,7 @@ func unlocked(source: String) -> void:
 	await shot("13-replay")
 	print("LOADOUT width=",screen," rendered=",renders," checks=",checks," failures=",failures)
 	u.free()
+	await create_timer(1.2).timeout
 	quit(int(failures>0))
 
 
@@ -149,8 +150,16 @@ func run() -> void:
 		await click("page/city",true)
 	for i in 2:
 		await click("camp/%d"%i,true)
-		await click("stance/attack",true)
-	await click("page/scout",true)
+		if u.command_rules():
+			await click("field/rally/%d"%i,true)
+			u.stage.browse_world(u.prep.field.camp)
+			await frame()
+			await tap(u.field.screen(u,u.prep.field.camp),true)
+			check(u.prep.barracks[i].rally_target==0,"rally at enemy camp")
+		else:
+			await click("stance/attack",true)
+	if u.is_in_city():
+		await click("page/scout",true)
 	await click("start",true)
 	check(u.phase==Campaign.BATTLE and not u.sync_pending,"start")
 	await click("pause",true)
@@ -174,4 +183,5 @@ func run() -> void:
 		check(false,"first victory")
 	print("OPENING_UI width=",screen," rendered=",renders," checks=",checks," failures=",failures)
 	u.free()
+	await create_timer(1.2).timeout
 	quit(int(failures>0))

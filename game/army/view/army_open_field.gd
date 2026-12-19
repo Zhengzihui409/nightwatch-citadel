@@ -558,6 +558,12 @@ func shrine(c: Node2D, post: Dictionary, time: float) -> void:
 
 
 func cues(c: Node2D, overlay: Dictionary, units: Array, time: float) -> void:
+	if overlay.get("command",false) and overlay.get("field_mode")!="skill":
+		for row in units:
+			if row.uid in overlay.field_selected:
+				var size := maxf(row.height*.37,21/maxf(c.scale.x,.65))
+				_command_ring(c,row.feet,Vector2(size,size*.48),FROST)
+		return
 	var marker: Vector2 = overlay.get("field_marker",Vector2.INF)
 	var color := FROST if overlay.get("field_ok",true) else FIRE
 	if overlay.get("field_ok",true) and overlay.get("field_mode","") in ["attack_move","focus"]:
@@ -599,3 +605,111 @@ func cues(c: Node2D, overlay: Dictionary, units: Array, time: float) -> void:
 			var p: Vector2 = u.feet
 			ring(c,p,Vector2(r,r*.53),tint)
 			Ink.fill(c,[p+Vector2(-6,3+r*.53),p+Vector2(6,3+r*.53),p+Vector2(0,10+r*.53)],tint)
+
+# Project from the stage's interpolated feet. One mark per goal even when
+# an entire camp shares the same order. Submit strokes in the existing canvas.
+func command_targets(c: Node2D,data: Dictionary,by_id: Dictionary,time: float) -> void:
+	if not data.field_selected and not data.has("flag_pos") and not data.has("pulse"):
+		return
+	var scale_hint := clampf(1./c.scale.x,.74,1.75)
+	var marks := {}
+	var pulse: float = data.get("pulse",0.)
+	for uid in data.field_selected:
+		if not by_id.has(uid):
+			continue
+		var row: Dictionary = by_id[uid]
+		var goal: Dictionary = row.intent
+		if goal.op not in ["move","rush","hold","retreat","focus"]:
+			continue
+		var dest: Vector2 = xf*goal.pos
+		if goal.op=="focus":
+			dest = _target(goal.target,by_id)
+			if not dest.is_finite():
+				continue
+			Ink.line(c,row.feet,dest,Color(FIRE,.74+.22*pulse),2*scale_hint,true)
+		else:
+			Ink.line(c,row.feet,dest,Color(FROST,.54+.33*pulse),1.8*scale_hint,true)
+		marks[dest] = goal.op
+	for p: Vector2 in marks:
+		if marks[p]=="focus":
+			_crosshair(c,p,scale_hint*(1.+.065*sin(time*7)))
+		elif marks[p]=="rush":
+			for side in [-1,1]:
+				var tip := p+Vector2(side*5,0)*scale_hint
+				Ink.polyline(c,[tip+Vector2(-8,-9)*scale_hint,tip,tip+Vector2(-8,9)*scale_hint],FROST,3*scale_hint,true)
+		else:
+			var dx := Vector2.RIGHT*9*scale_hint
+			var dy := Vector2.DOWN*7*scale_hint
+			Ink.fill(c,[p-dy,p+dx,p+dy,p-dx],DARK)
+			Ink.polyline(c,[p-dy,p+dx,p+dy,p-dx,p-dy],FROST,2*scale_hint,true)
+	if data.has("flag_pos"):
+		_flag(c,data,scale_hint)
+	if pulse>0:
+		var at: Vector2 = xf*data.pulse_pos
+		var tint := FIRE if data.pulse_target>=0 else FROST
+		if data.pulse_target>=0 and not data.has("flag_pos"):
+			at = _target(data.pulse_target,by_id)
+		if at.is_finite():
+			var radius := (52-37*pulse)*scale_hint
+			Ink.arc(c,at,radius,0,TAU,40,Color(tint,pulse*.25),10*scale_hint,true)
+			Ink.arc(c,at,radius,0,TAU,40,Color(tint,pulse),3*scale_hint,true)
+
+
+func _target(uid: int,by_id: Dictionary) -> Vector2:
+	if uid==0:
+		return xf*_layout.camp+Vector2(46,-74)
+	if not by_id.has(uid):
+		return Vector2.INF
+	var row: Dictionary = by_id[uid]
+	return row.feet-Vector2(0,row.height*.5)
+
+
+func _crosshair(c: Node2D,p: Vector2,k: float) -> void:
+	for i in 4:
+		var angle := i*PI*.5
+		var d := Vector2.from_angle(angle)*k
+		Ink.arc(c,p,23*k,angle+.16,angle+1.41,12,DARK,5*k,true)
+		Ink.arc(c,p,23*k,angle+.16,angle+1.41,12,FIRE,3*k,true)
+		Ink.line(c,p+d*14,p+d*32,DARK,5*k,true)
+		Ink.line(c,p+d*14,p+d*32,FIRE,3*k,true)
+	Ink.circle(c,p,3*k,FIRE)
+
+
+func _flag(c: Node2D,data: Dictionary,k: float) -> void:
+	var p: Vector2 = xf*data.flag_pos
+	var start: Vector2 = xf*data.flag_from
+	var tint := FIRE if data.flag_attack or not data.get("flag_ok",true) else FROST
+	var path: Array = data.get("flag_path",[])
+	if path.size()>2:
+		var points := PackedVector2Array()
+		for pos in path:
+			points.append(xf*pos)
+		Ink.polyline(c,points,Color(tint,.54),2*k,true)
+	var direction := start.direction_to(p)
+	var length := start.distance_to(p)
+	for i in ceili(length/(22*k)):
+		var a := start+direction*i*22*k
+		var b := start+direction*minf(length,(i*22+11)*k)
+		Ink.line(c,a,b,Color(DARK,.9),5*k,true)
+		Ink.line(c,a,b,tint,2.5*k,true)
+	Ink.circle(c,start,5*k,tint)
+	var top := p-Vector2(0,54)*k
+	Ink.line(c,p,top,DARK,6*k,true)
+	Ink.line(c,p,top,Color("ffebc3"),3*k,true)
+	var flag := PackedVector2Array([top,top+Vector2(34,6)*k,top+Vector2(24,15)*k,top+Vector2(33,24)*k,top+Vector2(0,20)*k,top])
+	Ink.polyline(c,flag,DARK,4*k,true)
+	Ink.fill(c,flag.slice(0,5),tint)
+	_command_ring(c,p,Vector2(14,6)*k,tint)
+
+
+# Consecutive primitive quads share a GLES batch even across different feet.
+func _command_ring(c: Node2D,p: Vector2,size: Vector2,tint: Color) -> void:
+	var outer := size+Vector2.ONE*2.8
+	var inner := size-Vector2.ONE*2.8
+	var a := Vector2.RIGHT
+	for i in 24:
+		var b := Vector2.from_angle((i+1)*TAU/24.)
+		c.draw_primitive([p+a*inner,p+a*outer,p+b*outer,p+b*inner],[DARK],[])
+		var core := Vector2.ONE*1.35
+		c.draw_primitive([p+a*(size-core),p+a*(size+core),p+b*(size+core),p+b*(size-core)],[tint],[])
+		a = b

@@ -429,24 +429,30 @@ func _paint_top(u) -> void:
 func _top(u,v: Dictionary,w: float) -> void:
 	_meter(u,62,146,"%d / %d"%[v.city.gate_hp,C.GATE_HP],v.city.gate_hp,C.GATE_HP,Color("c98d64"))
 	_meter(u,279,128,"%d / %d"%[v.available_mana,v.city.mana_cap],v.available_mana,v.city.mana_cap,u.ICE)
-	if v.has("supply"):
+	if v.has("supply") and not u.command_rules():
 		SupplyUI.meter(u,v)
-	elif v.reserved:
+	elif v.reserved and not u.command_rules():
 		u.panel(Rect2(268,66,146,34))
 		u.label("预留 %d 灵"%v.reserved,341,83,18,u.ICE)
 	_objective(u,v,w*.48)
 	var slow_x := w-(450 if u.continuous_field() else 400)
 	if u.city_slow():
 		u.label("0.25×" if u.continuous_field() else "城内 0.25×",slow_x,31,19,u.ICE,true)
-	elif u.get("precision") and u.playback_speed()==C.PRECISE_SPEED:
+	elif not u.command_rules() and u.get("precision") and u.playback_speed()==C.PRECISE_SPEED:
 		u.label("0.35×",slow_x,31,19,u.GOLD,true)
 	var reset := not is_equal_approx(u.zoom_level(),1)
 	if not _appearance or w!=_appearance[0] or reset!=_appearance[1]:
 		_controls.clear()
-		if reset:
-			_controls.zoom_reset = Rect2(w-328,6,74,50)
-		for i in 4:
-			_controls[["speed","mute","pause","help"][i]] = Rect2(w-245+i*60,6,54,50)
+		if u.command_rules():
+			if reset:
+				_controls.zoom_reset = Rect2(w-221,6,74,50)
+			_controls.speed = Rect2(w-137,6,58,50)
+			_controls.pause = Rect2(w-69,6,54,50)
+		else:
+			if reset:
+				_controls.zoom_reset = Rect2(w-328,6,74,50)
+			for i in 4:
+				_controls[["speed","mute","pause","help"][i]] = Rect2(w-245+i*60,6,54,50)
 	var hover := ""
 	for key in _controls:
 		u.regions[key] = _controls[key]
@@ -618,6 +624,9 @@ func _legend(u) -> void:
 
 func _pause(u) -> void:
 	u.regions.clear()
+	if u.command_rules():
+		_command_pause(u)
+		return
 	var x: float = u.width-329
 	var panel := Rect2(x,77,309,580)
 	ArmyTheme.thin_plate(u,panel,Color("0c1420f1"))
@@ -638,6 +647,23 @@ func _pause(u) -> void:
 		u.button(key,Rect2(x+23,y,263,51),actions[key],"primary" if key=="resume" else "",20)
 		y += 60
 	u.regions.pause_panel = panel
+
+
+func _command_pause(u) -> void:
+	var left: float = u.width*.5-264
+	var box := Rect2(left,169,528,382)
+	ArmyTheme.thin_plate(u,box,Color("0b1421fa"),u.EDGE)
+	u.label("暂停",left+264,207,25,u.CREAM,true)
+	u.button("resume",Rect2(left+20,240,488,62),"继续战斗","gold",23)
+	for i in 4:
+		var r := Rect2(left+20+i%2*248,314+floori(i*.5)*62,240,54)
+		u.button(["observe","home","restart","exit"][i],r,["暂停点兵","回主城","重开本局","保存退出"][i],"ice" if i==0 else "",20)
+	u.draw_line(Vector2(left+20,450),Vector2(left+508,450),u.EDGE)
+	var labels := ["血条:"+HEALTH[u.stage.hp_bar_mode()],"震屏:"+("开" if u.stage.shake_enabled() else "关"),
+		"声音:"+("关" if u.sound.muted else "开"),"速查 ?"]
+	for i in 4:
+		u.button(["health","shake","mute","help"][i],Rect2(left+20+i*124,472,116,54),labels[i])
+	u.regions.pause_panel = box
 
 
 func _inspector(u) -> void:

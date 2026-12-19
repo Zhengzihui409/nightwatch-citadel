@@ -85,6 +85,8 @@ func act(u, key: String) -> bool:
 	var s: Dictionary = u.prep
 	var id := key.get_slice("/",1)
 	var action := key.get_slice("/",0)
+	if u.command_rules() and action in ["stance","prep_policy","prep_priority"]:
+		return false
 	if held_setting and key==held_setting and u.visual_time-held_since>=HOLD_SECONDS:
 		held_setting = ""
 		return false
@@ -158,7 +160,11 @@ func act(u, key: String) -> bool:
 			_note(u,_priority_hint(int(id)))
 			return true
 		"lane": return not s.has("field") and Forge.set_main_lane(s,int(id),1-s.barracks[int(id)].lane)
-		"picker": picker_start = int(id)
+		"picker":
+			picker_start = int(id)
+			candidate = ""
+		"change":
+			candidate = "" if candidate==id else id
 		"organs": organ_page = int(id)
 		"camp","fill":
 			city.back()
@@ -294,12 +300,14 @@ func draw(u) -> void:
 		var anchor: Vector2 = u.stage.to_global(u.stage.city_slot_screen_rect(city.selected).get_center())
 		act(u,"camp/%d"%slot)
 		origin = anchor
+		if u.command_rules():
+			u.stage.set_overlay(u.field.overlay(u,{"show_world_bars":false,"tray_height":0}))
 	if city.modal:
 		city.draw(u)
 	if modal:
 		_dialog(u,x)
 	u.rogue.draw(u,x)
-	if u.prep.has("field") and u.prep.field.teams and can_pan(u) and not u.rogue.pending(u):
+	if not u.command_rules() and u.prep.has("field") and u.prep.field.teams and can_pan(u) and not u.rogue.pending(u):
 		if u.field.roster.active:
 			u.field.roster.draw(u)
 		else:
@@ -325,6 +333,9 @@ func _lineup(u) -> void:
 		var b: Dictionary = s.barracks[i]
 		var x: int = 18+i*137
 		var r := Rect2(x,618,129,86)
+		if u.command_rules():
+			x = 18+i*(u.camp_art.COMMAND_WIDTH+7)
+			r = Rect2(x,618,u.camp_art.COMMAND_WIDTH,86)
 		u.regions["camp/%d"%i] = r if s.has("field") else Rect2(x,618,75,86)
 		if not s.has("field"):
 			ArmyTheme.thin_plate(u,r)
@@ -769,6 +780,10 @@ func _dialog(u,x: float) -> void:
 		return
 	if modal in ["part","remove"]:
 		_part(u,x,detail)
+		return
+	if modal=="camp" and u.command_rules():
+		u.regions.clear()
+		u.regions.camp_panel = u.hud.supply.command_panel(u,camp)
 		return
 	if modal in ["camp","fill"]:
 		var ids: Array = s.cards.keys()

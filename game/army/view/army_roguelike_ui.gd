@@ -84,7 +84,7 @@ func act(u, action: String) -> bool:
 	if key == "info":
 		if u.phase == u.BATTLE:
 			# Reuse the transient order hint. Never pause or change the active command.
-			var text := guide_rule(id) if u.prep.has("field") and id in ["soul_bell","lantern_path"] else short_rule(id)
+			var text := description(u,id)
 			u.tell(text if text.length()>17 else Relics.DEFS[id].name+"  "+text)
 		else:
 			detail = id
@@ -121,19 +121,30 @@ func act(u, action: String) -> bool:
 	return true
 
 
-static func guide_rule(id: String) -> String:
+static func description(u,id: String,full := false) -> String:
+	var rules: int = u.run.d.rules_version
+	if rules==C.COMMAND_RULES:
+		return Relics.effect(id,rules)
+	if u.prep.has("field") and id in ["soul_bell","lantern_path"]:
+		return guide_rule(id,rules)
+	return Relics.effect(id,rules) if full else short_rule(id,rules)
+
+
+static func guide_rule(id: String,rules := 14) -> String:
+	if rules==C.COMMAND_RULES:
+		return Relics.effect(id,rules)
 	match id:
 		"soul_bell": return "首次行军或撤退加速50%，到达或改令后结束"
 		"lantern_path": return "每波首次传送到引魂台，引导时间缩短25%"
-	return Relics.DEFS[id].effect
+	return Relics.effect(id,rules)
 
 
-static func short_rule(id: String) -> String:
+static func short_rule(id: String,rules := 14) -> String:
 	match id:
 		"blank_deed": return "上波留空地，首升普通建筑省2金"
 		"vigil_candle": return "首次复活旧寄存遗骸省3灵"
 		"empty_coffin_drum": return "只用一营且有移植，第二批最多早2秒"
-	return Relics.DEFS[id].effect
+	return Relics.effect(id,rules)
 
 
 static func used(r: Dictionary, id: String, combat: bool) -> bool:
@@ -200,7 +211,12 @@ func draw(u,x: float) -> void:
 		u.dialog(648,168)
 		ArmyTheme.draw_relic_wc(u,detail,Rect2(x-298,304,104,104))
 		u.label(def.name,x-166,327,25,u.GOLD,true,true)
-		u.label(guide_rule(detail) if u.prep.has("field") else def.effect,x-166,387,19,u.CREAM,false,true)
+		var text := description(u,detail,true)
+		if u.SANS.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,19).x>406:
+			u.label(text.left(18),x-166,372,19,u.CREAM,false,true)
+			u.label(text.substr(18),x-166,399,19,u.CREAM,false,true)
+		else:
+			u.label(text,x-166,387,19,u.CREAM,false,true)
 		if used(u.run.d.roguelike,detail,false):
 			u.label("已用",x+162,327,19,u.MUTED)
 		ArmyTheme.action(u,"rogue/close",Rect2(x+256,290,53,53),"close")
@@ -286,10 +302,11 @@ func _cards(u,x: float,options: Array) -> void:
 
 		ArmyTheme.draw_relic_wc(u,id,Rect2(cx-69,213,138,138))
 		u.label(def.name,cx,390,28,ArmyTheme.PARCHMENT_INK,true)
-		var rule := guide_rule(id) if id in ["soul_bell","lantern_path"] and u.prep.has("field") else short_rule(id)
+		var rule := description(u,id)
 		if u.SANS.get_string_size(rule,HORIZONTAL_ALIGNMENT_LEFT,-1,19).x>330:
-			u.label(rule.left(13),cx,419,19,ArmyTheme.PARCHMENT_INK)
-			u.label(rule.substr(13),cx,444,19,ArmyTheme.PARCHMENT_INK)
+			var split := ceili(rule.length()*.5)
+			u.label(rule.left(split),cx,419,19,ArmyTheme.PARCHMENT_INK)
+			u.label(rule.substr(split),cx,444,19,ArmyTheme.PARCHMENT_INK)
 		else:
 			u.label(rule,cx,431,19,ArmyTheme.PARCHMENT_INK)
 		u.button("rogue/pick/"+id,Rect2(cx-123,466,246,56),"领取" if ok else "条件已变化","thin" if ok else "off",22)
