@@ -6,6 +6,8 @@
 
 | 现在看什么 | 当前结论 |
 | --- | --- |
+| V0.16.0 指挥系统开发版 | 基线 `f5e96aa` 上的 C2 工作树已接通规则 17。新远征默认启用，旧档与旧战绩按原规则运行。先打开 `build/verify-v0.16.0/desktop-results.md` 和 `review/` 两张审图，再从首波用左键拖框、右键点地，或点「指挥」后拖框和点地。选圈、连线、目标标记应跟随当前命令，点兵营旗标应保持原倍速。 |
+| V0.16.0 验证范围 | Godot 4.8 无界面 19,783 项，串行 OpenGL 窗口 2,060 项，最终各脚本退出 0、零失败、零错警。1920×1080、0.515× 首波稳态 63 draws，选中本营 2 人 68 draws。两套字库各覆盖 1,053 个脚本可打印字符。C2 未提交、未导包、未做 Android 验收，后续须单独验证模拟器触控、后台恢复和密战性能。 |
 | 公开试玩入口 | [V0.15.3 版本说明与下载](https://github.com/Zhengzihui409/aigame/releases/tag/v0.15.3)。本页的 `build/` 路径指开发机证据目录。GitHub 附件提供 Windows 单文件、Android 模拟器调试包、战场原图和 SHA-256 清单。 |
 | V0.15.3 水彩西墙与性能版 | **已完成双端打包与 `Aigame_API36` 全量验收。** `Zhengzihui409/v015-3-rework`，导出源提交 `6d0d9b9`（标签 `milestone/v0.15.3-watercolor-rampart-perf`），版本 `0.15.3`（Android `versionCode=23` / `org.aigame.nightwatch.army.field153` / Windows `0.15.3.0`）。交付位于本机 `build/verify-v0.15.3/`：`package/Nightwatch-Field-0.15.3.exe`（150,139,552 字节）、`package/Nightwatch-Field-0.15.3-debug.apk`（100,400,814 字节）、`Nightwatch-0.15.3-Wall-1920x1080.png`、`compare/index.html`、`compare/compare_contact.jpg`、两段 1× 实录（`v0.15.3-wall-and-command-1280.mp4`、`v0.15.3-combat-and-finale-1600.mp4`）、`REPORT.md`、`desktop-results.md` 与 `SHA256SUMS.txt`（666 项复验通过）。`sim/` 与 `data/` 相对 V0.15.2 零差异，5 张西墙水彩纹理 1,487,744 字节（-90.40%）。 |
 | V0.15.3 实机与性能 | 桌面 40,881 项无界面与 OpenGL 窗口回归、1,223 双侧停驻点与 1,272 纹素行独立复扫、双字体 1,051 字零缺、27 组桌面性能对照全部通过（东景直绘 2+1 次、0 SubViewport）。Windows 单文件 OpenGL/WASAPI 150 帧冒烟 0 错 0 警。`Aigame_API36` 三画幅（1920/1600/1280）550/800 南岸原图、双画幅触控指挥及后台/强杀冷恢复通过；普通守夜人全新档种子 `2085812301` 4 关 10 波 157 杀、终战 680/800 回城见雾谷皇冠；三画幅无录屏去重配对 ABBA 等权 BLAST FPS 较 V0.15.2 全面跃升（1920：`21.37→40.31`、P50 `49.15→22.15 ms`、draws `138.25→85`；1600：`19.19→40.10`、P50 `55.31→22.86 ms`、draws `139.25→90.25`；1280：`16.83→29.60`、P50 `59.57→33.38 ms`、draws `138.25→90`）。保留风险：1280 录屏帧率偏低（7.09 fps）、FFmpeg 默认 null 复用器 VFR 时间戳提示（`-enc_time_base demux` 零输出）、28 条着色器缓存重编译与 4 对模拟器宿主 ColorBuffer 日志；未测实体手机、真机 ARM64 运行、物理扬声器、血月安卓十波、正式签名与长时温控。 |
@@ -131,6 +133,12 @@
 </details>
 
 ## 决策与复验记录
+
+### 2026-12-19 · V0.16.0 C2 指挥与界面桌面验收
+
+- 新局切入规则 17。鼠标左选右令，Shift 增减，触屏浏览与指挥分开。选兵后点敌集火，点墙内撤回，点墙外移动，短时双击空地疾走。点营卡头像选本营现役兵，旗标打开整备与战时共用的 386 像素兵营浮条。暂停卡高 382 像素，速查按输入设备显示四行。旧局保留旧面板与减速。
+- 复用现有 HUD 与头像缓存，在战场上合批绘制选圈、连线、准星与旗帜。首波同一窗口定位到选兵 126 draws，改为复用兵营条缓存后稳态 68 draws。引魂台回复使用现有效果池，异路灯按规则显示。
+- 运行 `godot --headless --path game --script res://army/tests/check_command_ui.gd` 可重走双画幅触屏与键鼠回归。窗口证据使用隔离 APPDATA、命名互斥锁 `Local\AigameV160GuiLock`、OpenGL 3 与 Dummy 音频。归档包含 33 张原图、两张 Q80 拼板和逐脚本日志。桌面触屏事件不等于 Android 设备验证。
 
 ### 2026-12-19 · V0.15.3 试玩版归档
 
