@@ -132,13 +132,19 @@ static func _walk(p: Vector2, target: Vector2, stride: float) -> Vector2:
 	return p.move_toward(target,stride)
 
 
-func update(delta: float, danger: bool, selected := -1) -> void:
+func update(delta: float, danger: bool, selected := -1, blood_moon := false) -> void:
 	furnace_flare = maxf(0,furnace_flare-delta)
 	for i in plot_light.size():
 		plot_light[i] = move_toward(plot_light[i],float(i == selected),delta*5)
 	work_left = maxf(0,work_left-delta)
 	for i in residents.size():
 		var actor: Dictionary = residents[i]
+		if blood_moon:
+			# Hold the exact street position and stride, including a cart
+			# already turning away from the gate when the monarch arrives.
+			actor.mood = "moon"
+			actor.out = true
+			continue
 		actor.clock += delta
 		if danger:
 			actor.mood = "alert"
@@ -800,7 +806,7 @@ func paint(c: Node2D, xf: Transform2D, state: Dictionary, overlay: Dictionary,
 	for resident in residents:
 		var p := xf*Vector2(resident.p)
 		var ghost: bool = resident.kind == "ghost"
-		var alert: bool = resident.mood == "alert"
+		var alert: bool = resident.mood in ["alert","moon"]
 		var t: float = resident.clock
 		var size := Vector2(51,51) if ghost else Vector2(51,68)
 		var shadow := Rect2(p-Vector2(23,6),Vector2(46,13))
@@ -816,7 +822,7 @@ func paint(c: Node2D, xf: Transform2D, state: Dictionary, overlay: Dictionary,
 		c.draw_texture_rect(Actors.SHADOW,shadow,false)
 		if ghost:
 			c.draw_texture_rect(Actors.HALO,Rect2(lamp-Vector2(37,37),Vector2(74,74)),false,
-				Color("ffd384",0.88 if alert else 0.53))
+				Color("ff7148") if resident.mood=="moon" else Color("ffd384",0.88 if alert else 0.53))
 			if alert:
 				c.draw_set_transform(p+Vector2(14,0),-0.52)
 				ArmyTheme.draw_resident_wc(c,resident.kind,Rect2(-size*Vector2(0.5,1),size))

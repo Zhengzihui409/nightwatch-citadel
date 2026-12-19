@@ -236,7 +236,8 @@ class _Pose:
 		var fade := 1.0 - smoothstep(.55, 1.0, death)
 		if fade <= 0:
 			return
-		body_tint = Color(1 + .25 * recoil, 1 - .09 * recoil, 1 - .13 * recoil, fade)
+		var flash := Color(1.1,.63,-.17,0.) if iron or giant else Color(.98,.96,1.08,0.)
+		body_tint = Color(1,1,1,fade)+flash*recoil
 		body_tint *= p.get("exit_tint", Color.WHITE)
 		if enemy and archer:
 			body_tint *= Color(.99, .9, .85)
@@ -268,6 +269,10 @@ class _Pose:
 				arachnid()
 			_:
 				walk_pose()
+				if recoil>0. and not iron:
+					var shake := sin(13.*(1.-recoil))*recoil
+					neckangle += .37*shake-.24*recoil
+					head += Vector2(9.*shake,-7.*recoil)
 				if not membrane and variants.get("keen_eye") == "palm":
 					# Keep the elbow hinged while turning the eye toward the target.
 					var lift := .74-.39*move+.18*wind
@@ -462,7 +467,7 @@ class _Pose:
 		var slant = (
 			.043 + .053 * waiting + .124 * brace + .262 * rate + .020 * rate * sin(2. * q - 1.8) - .019 * arm_cycle
 		)
-		angle = slant + .23 * hit - .15 * wind - .33 * recoil + .10 * pressure + .017 * rest
+		angle = slant + .23 * hit - .15 * wind - (.33 if iron else .62) * recoil + .10 * pressure + .017 * rest
 		chest = hip + Vector2(0, -62).rotated(angle)
 		neckangle = (
 			.068 * brace
@@ -519,7 +524,7 @@ class _Pose:
 			avg_height + cross_weight * 19. + bounce + 1.2 * rest + 9.0 * wind + 12. * stress + 6. * waiting
 		)
 		if iron:
-			hip += Vector2(9 * brace - 9 * recoil, 13 * brace + 8 * landing + 6 * maxf(compression, 0.0))
+			hip += Vector2(9 * brace - 9 * recoil, 13 * brace + 21 * recoil + 8 * landing + 6 * maxf(compression, 0.0))
 		for j in 2:
 			var f = foot_at(j == 0, phase, pitch, 17. if iron else 30., 1., feet[j])
 			project_foot(f, j)
@@ -535,13 +540,13 @@ class _Pose:
 			joint_l[j][1] = knee
 			joint_l[j][2] = f.ankle
 		var slant = .043 + .039 * move - .046 * stride + .053 * waiting
-		angle = slant + .23 * hit - .15 * wind - .33 * recoil + .10 * pressure + .017 * rest
+		angle = slant + .23 * hit - .15 * wind - (.33 if iron else .62) * recoil + .10 * pressure + .017 * rest
 		if iron:
 			angle = .075 + .52 * angle + .12 * pressure + .09 * brace
 			if axe:
 				angle += .18 * hit - .21 * wind
 		if archer:
-			angle = .036 + .035 * stride - .15 * wind + .10 * hit - .15 * recoil
+			angle = .036 + .035 * stride - .15 * wind + .10 * hit - .53 * recoil
 		if field_walk:
 			# Lean from the hips without disturbing the planted sole or
 			# shoulder sockets. Heavy rigs carry less forward momentum.
@@ -1007,7 +1012,7 @@ class _Pose:
 		var settle = sin(2.7 * t)
 		hip = Vector2(
 			-8. + 8 * move * cos(q) - 32. * pound + 10. * wind - 13. * hit,
-			-197. + thump * 9. + settle * 3. + 51. * pound - 13. * rise + 94. * broken
+			-197. + thump * 9. + settle * 3. + 51. * pound - 13. * rise + 94. * broken + 34. * recoil
 			+ 18. * landing * float(pound > 0)
 		)
 		bend = (

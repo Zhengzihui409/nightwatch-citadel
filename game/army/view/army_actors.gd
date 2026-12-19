@@ -941,6 +941,11 @@ static func _torso(kind: String, mounts: Array, back_silk: bool) -> String:
 
 static func _body_wc(canvas: CanvasItem, kind: String, a: Dictionary, part: Dictionary) -> void:
 	a.root_xf = _root(a)
+	var hurt: float = a.get("hurt",0.)
+	if hurt>0. and kind in ["bat","wolf","spider","enemy_spider"]:
+		# Pin the transform at the feet. Sockets and silk follow the rebound.
+		var spring := hurt*cos((1.-hurt)*TAU)
+		a.root_xf = a.root_xf.scaled_local(Vector2(1.+.32*spring,1.-.38*spring))
 	if a.get("mounts",NO_GRAFTS).is_empty():
 		_paint_body(canvas,kind,a,part)
 		return
@@ -1001,6 +1006,7 @@ static func _paint_body(canvas: CanvasItem, kind: String, a: Dictionary, part: D
 			var stomp := maxf(.0,cos(2.*TAU*a.walk_phase-.6))*float(a.move_weight)
 			shift = .04*stride-.04*wind+.07*hit-.018*hurt
 			tilt = .035*stride-.18*wind+.20*hit-.05*hurt
+			stretch += Vector2(.09,-.17)*hurt
 			stretch += Vector2(.06,-.08)*(stomp+.9*hit+.45*landing)-Vector2(.04,-.08)*wind
 		"enemy_mage","necromancer","boss_crypt_lich":
 			lift = .035+.026*sin(a.time*4.)+.018*stride+.075*maxf(wind,cast)
@@ -1046,6 +1052,15 @@ static func _paint_body(canvas: CanvasItem, kind: String, a: Dictionary, part: D
 	tint *= a.get("exit_tint",Color.WHITE)
 	var scale: float = h/part.region.size.y
 	var dst := Rect2(-part.foot*scale,part.region.size*scale)
+	if hurt>0. and kind in ["necromancer","enemy_mage","wraith","enemy_wraith"]:
+		# Reuse the current sheet, before drawing the opaque torso and staff.
+		var separation := Vector2(.22+.06*sin(89.*a.time),.09*cos(106.*a.time))*h*hurt
+		for sign_x in [-1.,1.]:
+			canvas.draw_texture_rect_region(part.texture,Rect2(dst.position+separation*sign_x,dst.size),
+				part.region,Color(.18,1.8,2.4,.58*hurt*tint.a))
+		tint.a *= 1.-.45*hurt
+	elif kind in ["brute","enemy_brute"]:
+		tint += Color(.45,.33,-.23,0.)*hurt
 	match kind:
 		"brute","enemy_brute":
 			_brute_body(canvas,a,stride,tint)
@@ -1062,9 +1077,7 @@ static func _paint_body(canvas: CanvasItem, kind: String, a: Dictionary, part: D
 					var angle := sin(a.time*5.2+i)
 					var spread := Vector2(-side*(.23+.12*hurt),angle*(.09+.14*hurt))
 					Ink.line(canvas,trail,trail+spread*h,Color(.14,.11,.25,.51)*tint,3.,true)
-					if hurt > 0:
-						_light(canvas,trail+spread*h,.19*h,Color(ICE,.61*hurt)*tint)
-				tint.a *= 1.-.42*hurt
+				tint.a *= 1.-.13*hurt
 			elif kind == "boss_broodmother":
 				var sac := dst.position+dst.size*Vector2(.68,.27)
 				_light(canvas,sac,.49*h,Color(.41,1.,.14,.17+cast*(.60+.21*sin(a.time*14.)))*tint)
@@ -2076,6 +2089,11 @@ func resolve_pose(u: Dictionary, tick: int, fx) -> void:
 static func pose_for(u: Dictionary, tick: int, state: Dictionary, fx, preferences := {}) -> Dictionary:
 	var id: int = u.uid
 	var hit := clampf((fx.attack.get(id,fx.clock)-fx.clock)/0.28,0,1)
+	var pose_clock: float = fx.clock
+	if hit>0. and fx.get("hitstop") is Dictionary:
+		hit = fx.attack_phase(id,u.kind)
+		if fx.hitstop.has(id):
+			pose_clock = fx.attack[id]-.28
 	var hurt := clampf((fx.hurt.get(id,fx.clock)-fx.clock)/0.2,0,1)
 	var h: float = u.height
 	if u.enemy and tick<u.get("windup",0):
@@ -2117,7 +2135,7 @@ static func pose_for(u: Dictionary, tick: int, state: Dictionary, fx, preference
 		pulse = clampf((event.until-fx.clock)/event.get("span",.42),0.,1.)
 	var pose := {"graft_organ":graft,"graft_pulse":pulse,"pos":u.feet,"height":h,"enemy":u.enemy,"organs":u.organs,"facing":facing,
 		"arrival":arrival,"cast":cast,"enraged":u.get("enraged",false),
-		"time":fx.clock+id*0.43,"move_weight":state.weight,"travel_dir":state.dir,
+		"time":pose_clock+id*0.43,"move_weight":state.weight,"travel_dir":state.dir,
 		"walk_phase":phase,"attack_wind":wind*(1.0-state.weight),"attack_hit":hit,"released":hit > 0,
 		"hurt":hurt,"brace":maxf(hurt,float(in_reach or hit > 0.)),"bump":hurt*0.55,
 		"slam_rise":rise,"slam_pound":hit if fx.slam.has(id) else 0.0}
@@ -2136,6 +2154,7 @@ static func _exit(canvas: CanvasItem, entry: Dictionary, clock: float) -> void:
 	var at: Vector2 = a.pos
 	if reason == "kill":
 		a.dead = t
+		a.hurt = 0.
 	elif reason == "recycle":
 		a.recycle = t
 	else:

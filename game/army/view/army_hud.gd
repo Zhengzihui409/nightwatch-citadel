@@ -201,11 +201,50 @@ func act(u, key: String, pos: Vector2) -> void:
 				lane = -1
 
 
+const BANNERS := {
+	"boss_alpha_wolf":"噬月狼王 · 破雾来袭",
+	"boss_broodmother":"毒巢蛛后 · 垂丝降临",
+	"boss_iron_colossus":"黑铁巨像 · 撼地而来",
+	"boss_crypt_lich":"墓园巫妖 · 幽灯聚魂",
+	"boss_monarch":"无冕骨王 · 血月临城",
+}
+
+
+# Painted directly over the field. This never registers an input region.
+func _banner(u, w: float) -> void:
+	var row: Dictionary = u.stage.boss_banner()
+	if not row or menu or legend or u.view.paused:
+		return
+	var t: float = row.phase
+	var a := smoothstep(0.,.09,t)*(1.-smoothstep(.73,1.,t))
+	var y := 151. if u.message_time>0 or not u.view.has("field") else 102.
+	var center := Vector2(w*.5,y-19.*(1.-smoothstep(0.,.12,t)))
+	var ink := Color("110f1c",.94*a)
+	var gold := Color("e6bd78",a)
+	var tint := Color(row.tint,a)
+	for side in [-1.,1.]:
+		var tip := center+Vector2(side*199.,0.)
+		var upper := center+Vector2(0,-25)
+		var lower := center+Vector2(0,25)
+		var shoulder := Vector2(159.*side,0)
+		u.draw_primitive([upper,upper+shoulder,lower+shoulder,lower],[ink],[])
+		Ink.fill(u,[upper+shoulder,tip,lower+shoulder],ink)
+		Ink.polyline(u,[upper,upper+shoulder,tip,lower+shoulder,lower],gold,1.5,true)
+		Ink.line(u,tip,tip+Vector2(side*57.,0),tint,1.7,true)
+		u.diamond(tip,12.,gold)
+		u.diamond(tip,8.,ink)
+		u.diamond(tip,5.,tint)
+		var fin := center+Vector2(151.*side,0)
+		Ink.polyline(u,[fin+Vector2(0,-31),fin+Vector2(side*9.,0),fin+Vector2(0,31)],tint,2.,true)
+	u.label(BANNERS[row.kind],center.x,center.y,24,Color(tint.lightened(.44),a),true)
+
+
 func draw(u) -> void:
 	var v: Dictionary = u.view
 	var w: float = u.width
 	transfer_rect = Rect2()
 	_top(u, v, w)
+	_banner(u,w)
 	if v.has("field"):
 		field_ui.draw(u)
 		return

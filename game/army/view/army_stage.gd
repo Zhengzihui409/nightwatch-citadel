@@ -57,6 +57,7 @@ var _battle
 var _state := {}
 var _overlay := {}
 var _fx := Effects.new()
+var _last_burst: LastBurst
 var _actors := Actors.new()
 var _ground := Node2D.new()
 var _street := Node2D.new()
@@ -572,6 +573,8 @@ func sync_state() -> void:
 
 
 func bind(battle) -> void:
+	if is_instance_valid(_last_burst):
+		_last_burst.queue_free()
 	_battle = battle
 	_dirty = true
 	_by_id.clear()
@@ -658,7 +661,7 @@ func _refresh(delta := 0.0, snapshot := {}) -> void:
 			danger = danger or _layout.get("danger",{}).get("level",0)==2
 		for line in _state.get("lanes",[]):
 			danger = danger or line.get("danger",{}).get("level",0) == 2
-		_citadel.update(delta,danger,_overlay.get("selected_city_plot",-1))
+		_citadel.update(delta,danger,_overlay.get("selected_city_plot",-1),_fx.blood_moon())
 		_pressure = move_toward(_pressure,float(boss),delta*1.8)
 	_position_layers()
 
@@ -1130,10 +1133,49 @@ func _rank_feet(u: Dictionary, p: Vector2, target: Dictionary, team: Array, boss
 	return best
 
 
+# A boss kill can end the wave in this very tick. The results page covers
+# the field and can stop ticking it. Carry just the three sparks across
+# that cut, on one transient, input-free canvas in front of the transition.
+class LastBurst extends Node2D:
+	var phase := .0
+
+	func play() -> void:
+		z_index = 1
+		var tween := create_tween()
+		tween.tween_method(_advance,0.,1.,1.05)
+		tween.tween_callback(queue_free)
+
+	func _advance(t: float) -> void:
+		phase = t
+		queue_redraw()
+
+	func _draw() -> void:
+		var lights := []
+		Effects._finale(self,Vector2.ZERO,phase,lights)
+		Effects.draw_tail(self,[],lights)
+
+
+func _carry_finale() -> void:
+	for index in _fx._active:
+		var effect := _fx.pool[index]
+		if effect.type!="finale" or effect.start!=_fx.clock or effect.style=="transition":
+			continue
+		_last_burst = LastBurst.new()
+		_last_burst.position = world_to_screen(effect.p)
+		_last_burst.scale = _field.scale
+		effect.style = "transition"
+		add_child(_last_burst)
+		_last_burst.play()
+		return
+
+
 func consume_events(events: Array, snapshot := {}) -> void:
 	# Events may refer to a plot built since the previous UI snapshot.
 	var city: Dictionary = _battle.d.city if _battle != null else _state.get("city",{})
+	var victory := false
 	for e in events:
+		if e.type=="wave_end" and e.result==Battle.VICTORY_BOSS:
+			victory = true
 		if e.type in ["city_build","city_upgrade"]:
 			_citadel.busy(Citadel.anchor(e.instance_id,city))
 		elif e.type == "city_repair":
@@ -1145,6 +1187,8 @@ func consume_events(events: Array, snapshot := {}) -> void:
 	if _layout.has("wall_x"):
 		_open.wall.record(events,_fx.clock)
 	_fx.consume(events,city,_siege_contact)
+	if victory and is_inside_tree():
+		_carry_finale()
 	_dirty = true
 	_refresh(0.0,snapshot)
 
@@ -1241,6 +1285,7 @@ func _paint() -> void:
 			_transfer(lane,counts[lane],false)
 	if _cam_x != 0 or _view > 1:
 		units = units.filter(func(u): return visible_area.grow(90 if not u.is_boss else 190).has_point(u.feet))
+	_fx.atmosphere(c,visible_area)
 	var rims := _fx.ground(c,_map,units,_state.tick)
 	var actors := units
 	if visible_area.position.x < 130:
@@ -1257,12 +1302,54 @@ func _paint() -> void:
 			_fx.frost_ring(c,u.feet,u.uid)
 	_fx.danger_marks(c,units,rims)
 	_fx.draw(c,_map,visible_area,_shake)
+	_draw_popups(_map,visible_area)
 	for lane in 2:
 		var line: Dictionary = _state.lanes[lane]
 		if line.command == Battle.HOLD:
 			_flag_top(_map(Vector2(line.hold_x,C.LANE_Y[lane])),SEA)
 	_hover()
 	Landscape.motes(c,visible_area,time)
+
+
+func boss_banner() -> Dictionary:
+	var row := _fx.latest_omen()
+	if row.is_empty():
+		return {}
+	return {"kind":row.kind,"tint":row.tint,"phase":(_fx.clock-row.start)/Effects.OMEN_TIME}
+
+
+func _draw_popups(project: Callable, view: Rect2) -> void:
+	if _fx.popups.is_empty():
+		return
+	var glyphs := []
+	var scale := clampf(1./_view,.84,1.45)
+	for row in _fx.popups:
+		var p: Vector2 = project.call(row.p)
+		if not view.grow(220.).has_point(p):
+			continue
+		var t: float = (_fx.clock-row.start)/Effects.POPUP_TIME
+		var bounce := .68+.32*smoothstep(0.,.09,t)+.34*sin(PI*minf(1.,t*4.))
+		var size := scale*bounce*(.73 if row.heal else 1.)
+		var alpha := 1.-smoothstep(.57,1.,t)
+		p.y -= maxf(row.height+15.,81.*scale)
+		p += Vector2((1 if glyphs.size()%2 else -1)*t*27.,-68.*t*(2.-t))*scale
+		# Stack nearby bursts in plate coordinates without displacing the actors.
+		for other in glyphs:
+			if absf(other.p.x-p.x)<77.*scale and absf(other.p.y-p.y)<31.*scale:
+				p.y = other.p.y-32.*scale
+		glyphs.append({"p":p,"size":size,"alpha":alpha,"row":row})
+	# One glyph size and two contiguous atlas passes even at the popup limit.
+	for outline in [true,false]:
+		for entry in glyphs:
+			var row: Dictionary = entry.row
+			_field.draw_set_transform(entry.p,0.,Vector2.ONE*entry.size)
+			if outline:
+				_field.draw_string_outline(_font,Vector2(-90,0),row.text,HORIZONTAL_ALIGNMENT_CENTER,
+					180,31,7,Color(INK,entry.alpha))
+			else:
+				_field.draw_string(_font,Vector2(-90,0),row.text,HORIZONTAL_ALIGNMENT_CENTER,
+					180,31,Color(row.tint,entry.alpha))
+	_field.draw_set_transform(Vector2.ZERO)
 
 
 func _meter(p: Vector2, width: float, progress: float, tint: Color) -> void:
@@ -1858,6 +1945,7 @@ func _paint_open_field() -> void:
 		layers.append(item)
 	layers.sort_custom(func(a,b): return a.depth < b.depth)
 	_orders()
+	_fx.atmosphere(c,view)
 	var rims := _fx.ground(c,_map,visible_units,_state.tick)
 	_open.cues(c,_overlay,visible_units,time)
 	var actors := visible_units
@@ -1895,6 +1983,7 @@ func _paint_open_field() -> void:
 			_fx.frost_ring(c,u.feet,u.uid)
 	_fx.danger_marks(c,visible_units,rims)
 	_fx.draw(c,_field_fx,view,_shake)
+	_draw_popups(_field_fx,view)
 	if _overlay.get("command",false):
 		_open.command_targets(c,_overlay,_by_id,time)
 	Landscape.motes(c,view,time)
